@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>yong@forbury:~$ whoami</title>
+<meta name="description" content="Yong Khor — software engineer, Christchurch NZ.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=VT323&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0e0a;
+    --bg-dim: #050805;
+    --fg: #9fd68a;
+    --fg-dim: #5a7d4e;
+    --fg-bright: #d4f4c4;
+    --amber: #d4a04a;
+    --red: #d45a5a;
+    --cyan: #6ab8c4;
+    --mono: 'JetBrains Mono', 'Courier New', monospace;
+    --vt: 'VT323', 'JetBrains Mono', monospace;
+  }
+
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  ::selection { background: var(--fg); color: var(--bg); }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1.55;
+    min-height: 100vh;
+    padding: 24px;
+    overflow-x: hidden;
+    text-shadow: 0 0 1px rgba(159, 214, 138, 0.4);
+  }
+
+  /* CRT scanlines */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(0,0,0,0) 0px,
+      rgba(0,0,0,0) 2px,
+      rgba(0,0,0,0.12) 3px,
+      rgba(0,0,0,0.12) 3px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  /* CRT vignette + flicker */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.5) 100%);
+    pointer-events: none;
+    z-index: 99;
+    animation: flicker 8s infinite;
+  }
+
+  @keyframes flicker {
+    0%, 100% { opacity: 1; }
+    96% { opacity: 1; }
+    97% { opacity: 0.85; }
+    98% { opacity: 1; }
+    99% { opacity: 0.92; }
+  }
+
+  .terminal {
+    max-width: 920px;
+    margin: 0 auto;
+    position: relative;
+  }
+
+  /* ——— window chrome ——— */
+  .window {
+    border: 1px solid var(--fg-dim);
+    background: var(--bg);
+    margin-bottom: 32px;
+  }
+
+  .window-bar {
+    border-bottom: 1px solid var(--fg-dim);
+    padding: 6px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--fg-dim);
+  }
+
+  .window-dots {
+    display: flex;
+    gap: 6px;
+  }
+  .window-dots span {
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--fg-dim);
+    border-radius: 50%;
+  }
+  .window-title { flex: 1; text-align: center; letter-spacing: 0.1em; }
+  .window-meta { color: var(--fg-dim); font-size: 10px; }
+
+  .window-body {
+    padding: 20px 24px;
+  }
+
+  /* ——— prompt ——— */
+  .prompt {
+    color: var(--fg-dim);
+    margin: 12px 0 4px;
+    font-size: 13px;
+  }
+  .prompt .user { color: var(--amber); }
+  .prompt .host { color: var(--fg); }
+  .prompt .path { color: var(--cyan); }
+  .prompt .cmd { color: var(--fg-bright); }
+
+  /* ——— boot sequence ——— */
+  .boot {
+    font-size: 12px;
+    color: var(--fg-dim);
+    margin-bottom: 24px;
+    min-height: 140px;
+  }
+  .boot-line {
+    opacity: 0;
+    animation: typeIn 0.05s steps(1) forwards;
+  }
+  .boot-line.ok::after { content: ' [ OK ]'; color: var(--fg-bright); }
+  .boot-line.warn::after { content: ' [ OK ]'; color: var(--amber); }
+
+  @keyframes typeIn { to { opacity: 1; } }
+
+  /* staggered boot reveal */
+  .boot-line:nth-child(1) { animation-delay: 0.1s; }
+  .boot-line:nth-child(2) { animation-delay: 0.25s; }
+  .boot-line:nth-child(3) { animation-delay: 0.4s; }
+  .boot-line:nth-child(4) { animation-delay: 0.55s; }
+  .boot-line:nth-child(5) { animation-delay: 0.7s; }
+  .boot-line:nth-child(6) { animation-delay: 0.85s; }
+  .boot-line:nth-child(7) { animation-delay: 1.0s; }
+  .boot-line:nth-child(8) { animation-delay: 1.15s; }
+
+  /* ——— ASCII banner ——— */
+  .ascii {
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.15;
+    color: var(--fg-bright);
+    white-space: pre;
+    margin: 20px 0 8px;
+    letter-spacing: 0;
+    opacity: 0;
+    animation: typeIn 0.1s steps(1) 1.3s forwards;
+    font-weight: 500;
+  }
+
+  @media (max-width: 640px) {
+    .ascii { font-size: 9px; line-height: 1.1; }
+  }
+
+  /* ——— content common ——— */
+  h2 {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--fg-bright);
+    margin-bottom: 8px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  h2::before { content: '# '; color: var(--amber); }
+
+  p {
+    margin-bottom: 10px;
+    max-width: 76ch;
+  }
+
+  .tag { color: var(--cyan); }
+  .em { color: var(--fg-bright); font-weight: 500; }
+  .dim { color: var(--fg-dim); }
+  .amber { color: var(--amber); }
+  .red { color: var(--red); }
+
+  hr {
+    border: none;
+    border-top: 1px dashed var(--fg-dim);
+    margin: 20px 0;
+  }
+
+  a {
+    color: var(--amber);
+    text-decoration: none;
+    border-bottom: 1px dotted var(--amber);
+    transition: color 0.15s;
+  }
+  a:hover { color: var(--fg-bright); border-bottom-color: var(--fg-bright); }
+
+  /* ——— ls output ——— */
+  .ls-output {
+    font-size: 13px;
+    margin: 8px 0 16px;
+  }
+  .ls-row {
+    display: grid;
+    grid-template-columns: 10ch 8ch 12ch 1fr;
+    gap: 12px;
+    padding: 2px 0;
+  }
+  .ls-row.header {
+    color: var(--fg-dim);
+    border-bottom: 1px dashed var(--fg-dim);
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+  .ls-perms { color: var(--fg-dim); }
+  .ls-size { color: var(--amber); text-align: right; }
+  .ls-date { color: var(--fg-dim); }
+  .ls-name { color: var(--fg); }
+  .ls-name.exec { color: var(--fg-bright); }
+  .ls-name.dir::after { content: '/'; color: var(--cyan); }
+
+  /* ——— stack grid ——— */
+  .stack-box {
+    border: 1px dashed var(--fg-dim);
+    padding: 12px 16px;
+    margin: 6px 0;
+  }
+  .stack-box-title {
+    color: var(--fg-bright);
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+  .stack-box-title::before { content: '▸ '; color: var(--amber); }
+  .stack-box-desc {
+    font-size: 12px;
+    color: var(--fg-dim);
+    line-height: 1.5;
+  }
+
+  /* ——— project rows ——— */
+  .project {
+    border-left: 2px solid var(--fg-dim);
+    padding: 4px 0 4px 16px;
+    margin: 14px 0;
+    transition: border-color 0.15s, padding-left 0.2s;
+  }
+  .project:hover {
+    border-left-color: var(--amber);
+    padding-left: 20px;
+  }
+  .project-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--fg-bright);
+    margin-bottom: 4px;
+    font-size: 13px;
+  }
+  .project-year { color: var(--fg-dim); font-size: 11px; }
+  .project-desc {
+    font-size: 12px;
+    color: var(--fg-dim);
+    line-height: 1.55;
+    margin-bottom: 4px;
+  }
+  .project-stack {
+    font-size: 11px;
+    color: var(--cyan);
+  }
+
+  /* ——— cursor ——— */
+  .cursor {
+    display: inline-block;
+    width: 8px;
+    height: 14px;
+    background: var(--fg);
+    vertical-align: text-bottom;
+    margin-left: 2px;
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink {
+    0%, 50% { opacity: 1; }
+    51%, 100% { opacity: 0; }
+  }
+
+  /* ——— status bar ——— */
+  .status-bar {
+    border: 1px solid var(--fg-dim);
+    padding: 6px 12px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--fg-dim);
+    margin-bottom: 32px;
+  }
+  .status-bar span.on { color: var(--fg-bright); }
+
+  /* ——— section reveal on scroll-ish (cheap: all fade in) ——— */
+  section { margin-bottom: 24px; }
+
+  /* ——— contact ——— */
+  .contact-grid {
+    display: grid;
+    grid-template-columns: 14ch 1fr;
+    gap: 8px 16px;
+    font-size: 13px;
+    margin: 8px 0;
+  }
+  .contact-grid dt { color: var(--fg-dim); }
+  .contact-grid dd { color: var(--fg-bright); }
+
+  /* ——— footer ——— */
+  footer {
+    border-top: 1px dashed var(--fg-dim);
+    margin-top: 24px;
+    padding-top: 12px;
+    font-size: 11px;
+    color: var(--fg-dim);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* ——— mobile ——— */
+  @media (max-width: 640px) {
+    body { padding: 12px; font-size: 13px; }
+    .window-body { padding: 14px 16px; }
+    .ascii { font-size: 14px; }
+    .ls-row { grid-template-columns: 1fr auto; font-size: 12px; }
+    .ls-perms, .ls-date { display: none; }
+    .project-head { flex-direction: column; gap: 2px; }
+    .contact-grid { grid-template-columns: 1fr; gap: 2px; }
+    .contact-grid dt { margin-top: 8px; }
+  }
+
+  /* reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+    .boot-line, .ascii { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="terminal">
+
+  <!-- status bar -->
+  <div class="status-bar">
+    <span><span class="on">●</span> yong@forbury</span>
+    <span>tty1 · 80x24 · utf-8</span>
+    <span>uptime: <span class="career-uptime">16y 11mo</span></span>
+  </div>
+
+  <!-- boot window -->
+  <div class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">/dev/tty1 — login</div>
+      <div class="window-meta">nz-south · 43.5°S</div>
+    </div>
+    <div class="window-body">
+
+      <div class="boot">
+        <div class="boot-line">[    0.000000] booting yong_os v10.4.0 (christchurch kernel)</div>
+        <div class="boot-line ok">[    0.124501] mounting /dev/altus    .............................</div>
+        <div class="boot-line ok">[    0.248903] loading c#.dll          .............................</div>
+        <div class="boot-line ok">[    0.392210] starting supabase       .............................</div>
+        <div class="boot-line ok">[    0.511024] nextjs.service          .............................</div>
+        <div class="boot-line warn">[    0.672849] vercel preview branches .............................</div>
+        <div class="boot-line ok">[    0.894103] coffee.daemon active    .............................</div>
+        <div class="boot-line">[    1.002000] login: <span class="em">yong</span></div>
+      </div>
+
+<pre class="ascii">
+ __   __  ___   _  _   ___         _  _   _  _   ___   ___
+ \ \ / / / _ \ | \| | / __|       | |/ /  | || | / _ \ | _ \
+  \ V / | (_) || .` || (_ |       | ' &lt;   | __ || (_) ||   /
+   |_|   \___/ |_|\_| \___|       |_|\_\  |_||_| \___/ |_|_\
+</pre>
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~</span><span class="dim">$ </span><span class="cmd">whoami</span>
+      </div>
+      <p>
+        <span class="em">yong khor</span> — <span class="em">lead engineer</span> at altus group,
+        christchurch. <span class="career-words">sixteen</span> years in software, a journey from penang to
+        kuala lumpur to ōtautahi.
+      </p>
+      <p>
+        <span class="altus-words">five and a half</span> years at altus leading core delivery, iso 27001
+        compliance, and integrations across xero, salesforce, zendesk
+        and the public api. after hours: a
+        <span class="tag">next.js</span> + <span class="tag">supabase</span> +
+        <span class="tag">vercel</span> stack i've been pressure-testing for
+        <span class="stack-words">a year</span>. i like systems that are honest about their edges.<span class="cursor"></span>
+      </p>
+
+    </div>
+  </div>
+
+  <!-- about -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">cat ~/about.txt</div>
+      <div class="window-meta">0.4kb</div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~</span><span class="dim">$ </span><span class="cmd">cat about.txt</span>
+      </div>
+
+      <h2>profile</h2>
+      <p>
+        <span class="career-words-cap">Sixteen</span> years shipping software. the arc runs penang →
+        kuala lumpur → christchurch, and the roles run the same shape:
+        engineer, team lead, senior, senior ii. the through-line is
+        staying close to the code while taking on more of the
+        consequences around it.
+      </p>
+      <p>
+        at altus group my brief widened from feature delivery to
+        <span class="em">iso 27001 compliance</span>, incident simulations
+        and breach response, translating lean requirements into technical
+        design specs, mentoring intermediate and junior engineers, and
+        owning integrations with xero, salesforce, zendesk, google maps,
+        and the standardised public api.
+      </p>
+      <p>
+        off the clock i keep a second practice. a next.js stack i've been
+        pressure-testing for <span class="stack-words">a year</span>: preview branches with persistent
+        postgres, rls policies that don't lie, integration tests against
+        a real isolated project, a <span class="em">pii redaction proxy</span>
+        for shuttling data through llms without leaking it.
+      </p>
+      <p class="dim">
+        the through-line: understand the constraints, then honour them precisely.
+      </p>
+
+    </div>
+  </section>
+
+  <!-- stack -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">ls -la ~/stack/</div>
+      <div class="window-meta">6 items</div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~/stack</span><span class="dim">$ </span><span class="cmd">ls -la</span>
+      </div>
+
+      <div class="ls-output">
+        <div class="ls-row header">
+          <span>perms</span><span>size</span><span>modified</span><span>name</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">-rwxr-xr-x</span>
+          <span class="ls-size"><span class="career-short">16y</span></span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name exec">csharp_dotnet</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">-rwxr-xr-x</span>
+          <span class="ls-size">5y</span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name exec">iso27001_security</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">-rwxr-xr-x</span>
+          <span class="ls-size">3y</span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name exec">nextjs_typescript</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">drwxr-xr-x</span>
+          <span class="ls-size">4y</span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name dir">microservices_docker</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">drwxr-xr-x</span>
+          <span class="ls-size">3y</span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name dir">azure_vercel</span>
+        </div>
+        <div class="ls-row">
+          <span class="ls-perms">drwxr-xr-x</span>
+          <span class="ls-size">1y</span>
+          <span class="ls-date">ongoing</span>
+          <span class="ls-name dir">supabase</span>
+        </div>
+      </div>
+
+      <hr>
+
+      <div class="stack-box">
+        <div class="stack-box-title">full-stack on next.js + supabase</div>
+        <div class="stack-box-desc">
+          app router. persistent preview branches. rls policies that survive
+          real scrutiny. vercel at the edge, postgres as the state of record.
+        </div>
+      </div>
+
+      <div class="stack-box">
+        <div class="stack-box-title">c# / .net across <span class="career-words">sixteen</span> years</div>
+        <div class="stack-box-desc">
+          from penang through kl to christchurch. microservices and docker
+          at appspace, azure + xero integrations at global office, now
+          heavy-load production systems at altus. the unglamorous work
+          of making complex domain models fast, correct, and maintainable.
+        </div>
+      </div>
+
+      <div class="stack-box">
+        <div class="stack-box-title">iso 27001 — security as practice</div>
+        <div class="stack-box-desc">
+          embedded with the security compliance team. led incident
+          simulations and breach-response drills. security is a habit of
+          design, not a checklist you tick after shipping.
+        </div>
+      </div>
+
+      <div class="stack-box">
+        <div class="stack-box-title">integrations &amp; public apis</div>
+        <div class="stack-box-desc">
+          built and hardened integrations with xero, salesforce, zendesk,
+          google maps. standardised the public api so external partners
+          could build against a surface that didn't shift under them.
+        </div>
+      </div>
+
+      <div class="stack-box">
+        <div class="stack-box-title">integration tests, real postgres only</div>
+        <div class="stack-box-desc">
+          vitest suites against an isolated supabase project, not a mock
+          that lies. deterministic seeding, idempotent teardown, parallel-safe.
+        </div>
+      </div>
+
+      <div class="stack-box">
+        <div class="stack-box-title">pii-safe llm pipelines</div>
+        <div class="stack-box-desc">
+          redact on the way out, rehydrate on the way back. production data
+          benefits from modern models without crossing the trust boundary.
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- career history -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">~/career — history | tac</div>
+      <div class="window-meta">most recent first · <span class="career-uptime">16y 11mo</span></div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~/career</span><span class="dim">$ </span><span class="cmd">history | tac</span>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>[HEAD] lead engineer · altus group</span>
+          <span class="project-year">apr 2026 —</span>
+        </div>
+        <div class="project-desc">
+          christchurch · hybrid. stepped into a lead engineering role
+          — technical direction, team leverage, and the same hands-on
+          work that got me here.
+        </div>
+        <div class="project-stack">└─ c# · .net · sql server · leadership</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>senior software engineer · altus group</span>
+          <span class="project-year">oct 2020 — apr 2026</span>
+        </div>
+        <div class="project-desc">
+          core software delivery, risk management, quality control.
+          mentored junior and intermediate devs through code lessons and
+          knowledge-sharing. embedded with security compliance for
+          iso 27001; led incident simulations and breach response.
+          translated lean requirements into technical design specs and
+          risk assessments. built and standardised integrations for xero,
+          salesforce, zendesk, google maps and the public api.
+        </div>
+        <div class="project-stack">└─ c# · iso 27001 · integrations · mentoring · architecture</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>software engineer · global office limited</span>
+          <span class="project-year">feb 2019 — oct 2020</span>
+        </div>
+        <div class="project-desc">
+          christchurch. xero and microsoft azure work. first new zealand
+          chapter after moving from kuala lumpur.
+        </div>
+        <div class="project-stack">└─ xero · azure · c#</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>senior development software engineer · appspace</span>
+          <span class="project-year">aug 2015 — feb 2019</span>
+        </div>
+        <div class="project-desc">
+          kuala lumpur. microservices and docker at scale. three and a half
+          years on a product platform team — shipped, iterated, learned the
+          discipline of distributed systems.
+        </div>
+        <div class="project-stack">└─ microservices · docker · c# · distributed systems</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>senior software engineer · lintramax sdn. bhd</span>
+          <span class="project-year">feb 2014 — aug 2015</span>
+        </div>
+        <div class="project-desc">
+          petaling jaya. enterprise software for plantation management — a
+          domain that taught me how much precision the "boring" industries
+          quietly demand.
+        </div>
+        <div class="project-stack">└─ enterprise · domain modelling</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>team lead · mm solution enterprise</span>
+          <span class="project-year">may 2010 — feb 2014</span>
+        </div>
+        <div class="project-desc">
+          penang. nearly four years leading the team after starting as an
+          engineer. first real lesson that leadership is just a quieter,
+          more patient form of craft.
+        </div>
+        <div class="project-stack">└─ team lead · full-stack</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>software engineer · mm solution enterprise</span>
+          <span class="project-year">may 2009 — may 2010</span>
+        </div>
+        <div class="project-desc">
+          penang. the first commit. where the sixteen years began.
+        </div>
+        <div class="project-stack">└─ where it started</div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- side projects -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">~/projects — git log</div>
+      <div class="window-meta">after-hours work</div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~/projects</span><span class="dim">$ </span><span class="cmd">git log --oneline --decorate</span>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>[HEAD] supabase preview branching, done properly</span>
+          <span class="project-year">2025—</span>
+        </div>
+        <div class="project-desc">
+          persistent preview branches per feature branch, github-integrated,
+          with scoped env vars that stay scoped. solved the rls + vercel auth
+          interactions most teams just live with.
+        </div>
+        <div class="project-stack">└─ supabase · github actions · vercel · postgres</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>airbnb tax ledger for nz hosts</span>
+          <span class="project-year">2025</span>
+        </div>
+        <div class="project-desc">
+          react + google sheets. respects subpart dg apportionment, ir3/ir10
+          reporting, and dep80 furniture depreciation. tested against ird's
+          standard-cost method. built for my own use, then generalised.
+        </div>
+        <div class="project-stack">└─ react · google sheets api · nz tax law</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>pii redaction proxy for ai pipelines</span>
+          <span class="project-year">2025</span>
+        </div>
+        <div class="project-desc">
+          a stateless middle layer: redact on the way out, rehydrate on the
+          way back. threat-modelled against realistic failure modes.
+          production data gets the benefit of llms without ever crossing
+          the boundary.
+        </div>
+        <div class="project-stack">└─ typescript · proxy architecture · llm guardrails</div>
+      </div>
+
+      <div class="project">
+        <div class="project-head">
+          <span>integration test framework, 20%+ meaningful</span>
+          <span class="project-year">2024—25</span>
+        </div>
+        <div class="project-desc">
+          vitest targeted the tests that actually catch bugs — the ones
+          that run against a real isolated database. no mocks pretending
+          to be reality.
+        </div>
+        <div class="project-stack">└─ vitest · supabase · postgres · ci/cd</div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- principles -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">cat ~/.ethos</div>
+      <div class="window-meta">readonly</div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~</span><span class="dim">$ </span><span class="cmd">cat .ethos</span>
+      </div>
+
+      <h2>how i work</h2>
+
+      <p>
+        <span class="amber">&gt;</span> <span class="em">honest edges.</span>
+        a system that lies about its failure modes will betray you.
+        errors surface. limits are documented. migrations roll back.
+        clever is a red flag; clear is the goal.
+      </p>
+
+      <p>
+        <span class="amber">&gt;</span> <span class="em">real tests or none.</span>
+        mocked tests that pass while production breaks are worse than
+        no tests. ten integration tests against real postgres beat
+        a hundred unit tests verifying the mocks agree with themselves.
+      </p>
+
+      <p>
+        <span class="amber">&gt;</span> <span class="em">craft is the long game.</span>
+        same reason i wire a switchboard to code and build a cabinet
+        to a millimetre. short-term and long-term pay different
+        currencies. code that's easy to read in six months is worth
+        some awkwardness today.
+      </p>
+
+      <p>
+        <span class="amber">&gt;</span> <span class="em">respect other people's time.</span>
+        clear docs. considered pr descriptions. async-first by default.
+        the best thing i can do for a collaborator in another time zone
+        is remove the need for them to ask a clarifying question.
+      </p>
+
+    </div>
+  </section>
+
+  <!-- contact -->
+  <section class="window">
+    <div class="window-bar">
+      <div class="window-dots"><span></span><span></span><span></span></div>
+      <div class="window-title">whois yong</div>
+      <div class="window-meta">online</div>
+    </div>
+    <div class="window-body">
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~</span><span class="dim">$ </span><span class="cmd">whois yong</span>
+      </div>
+
+      <dl class="contact-grid">
+        <dt>login:</dt>     <dd>yong</dd>
+        <dt>name:</dt>      <dd>Yong Khor</dd>
+        <dt>location:</dt>  <dd>Forbury, Christchurch · Aotearoa NZ</dd>
+        <dt>email:</dt>     <dd><a href="mailto:hinskhor@gmail.com">hinskhor@gmail.com</a></dd>
+        <dt>linkedin:</dt>  <dd><a href="https://www.linkedin.com/in/yx-khor" target="_blank" rel="noopener">/in/yx-khor</a></dd>
+        <dt>github:</dt>    <dd><a href="https://github.com/yxkhor" target="_blank" rel="noopener">@yxkhor</a> <span class="dim">· also @yongkhor (pair extraordinaire ×4, pull shark ×4)</span></dd>
+        <dt>shell:</dt>     <dd class="dim">/bin/curiosity</dd>
+        <dt>plan:</dt>      <dd><span class="career-words-cap">Sixteen</span> years in. shipping quietly. open to contract and collaboration.</dd>
+      </dl>
+
+      <hr>
+
+      <div class="prompt">
+        <span class="user">yong</span><span class="dim">@</span><span class="host">forbury</span><span class="dim">:</span><span class="path">~</span><span class="dim">$ </span><span class="cmd">_</span><span class="cursor"></span>
+      </div>
+
+    </div>
+  </section>
+
+  <footer>
+    <div>© 2026 yong khor · <span class="dim">no rights reserved worth fighting over</span></div>
+    <div>built in vim-spirit · christchurch</div>
+  </footer>
+
+</div>
+
+<script>
+  // career anchor: first software role, MM Solution Enterprise, May 2009
+  // altus anchor: senior software engineer at altus group, oct 2020
+  // stack anchor: serious work on next.js + supabase + vercel, ~apr 2025
+  (function () {
+    var now = new Date();
+
+    function monthsBetween(start, end) {
+      var m = (end.getFullYear() - start.getFullYear()) * 12
+              + (end.getMonth() - start.getMonth());
+      if (end.getDate() < start.getDate()) m -= 1;
+      return Math.max(0, m);
+    }
+
+    // ——— number → english words ———
+    var ones = ['zero','one','two','three','four','five','six','seven','eight','nine',
+                'ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen',
+                'seventeen','eighteen','nineteen'];
+    var tens = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+
+    function toWords(n) {
+      if (n < 20) return ones[n];
+      var t = Math.floor(n / 10);
+      var o = n % 10;
+      return o === 0 ? tens[t] : tens[t] + '-' + ones[o];
+    }
+
+    // ——— prose duration formatter ———
+    // turns months count into natural english: "eight months", "a year",
+    // "a year and three months", "two and a half years", "five years"
+    function monthLabel(n) {
+      return n === 1 ? 'month' : 'months';
+    }
+
+    function toProse(totalMonths) {
+      if (totalMonths < 1) return 'just getting started';
+      if (totalMonths < 12) return toWords(totalMonths) + ' ' + monthLabel(totalMonths);
+      if (totalMonths === 12) return 'a year';
+
+      var years = Math.floor(totalMonths / 12);
+      var rem = totalMonths % 12;
+
+      // 13-17 months → "a year and X months"
+      if (years === 1 && rem < 6) {
+        return rem === 0 ? 'a year' : 'a year and ' + toWords(rem) + ' ' + monthLabel(rem);
+      }
+      // 18-23 months → "eighteen months", "twenty months", etc.
+      if (years === 1) {
+        var mTotal = 12 + rem;
+        return toWords(mTotal) + ' ' + monthLabel(mTotal);
+      }
+      // 2+ years
+      // half-year buckets: rem 5-7 reads as "and a half"
+      if (rem >= 5 && rem <= 7) {
+        return toWords(years) + ' and a half years';
+      }
+      if (rem === 0) {
+        return toWords(years) + ' years';
+      }
+      if (rem < 5) {
+        return toWords(years) + ' years';  // round down for cleaner prose
+      }
+      // rem 8-11: round up
+      return toWords(years + 1) + ' years';
+    }
+
+    // ——— career: years total ———
+    var careerStart = new Date(2009, 4, 1); // May 2009
+    var careerMonths = monthsBetween(careerStart, now);
+    var careerYears = Math.floor(careerMonths / 12);
+    var careerRem = careerMonths % 12;
+    var careerWords = toWords(careerYears);
+    var careerWordsCap = careerWords.charAt(0).toUpperCase() + careerWords.slice(1);
+
+    // ——— altus tenure ———
+    var altusStart = new Date(2020, 9, 1); // Oct 2020
+    var altusProse = toProse(monthsBetween(altusStart, now));
+
+    // ——— next.js / supabase / vercel side stack ———
+    var stackStart = new Date(2025, 3, 1); // Apr 2025
+    var stackProse = toProse(monthsBetween(stackStart, now));
+
+    function fill(selector, text) {
+      var nodes = document.querySelectorAll(selector);
+      for (var i = 0; i < nodes.length; i++) nodes[i].textContent = text;
+    }
+
+    fill('.career-words', careerWords);
+    fill('.career-words-cap', careerWordsCap);
+    fill('.career-short', careerYears + 'y');
+    fill('.career-uptime', careerYears + 'y ' + careerRem + 'mo');
+    fill('.altus-words', altusProse);
+    fill('.stack-words', stackProse);
+  })();
+</script>
+
+</body>
+</html>
