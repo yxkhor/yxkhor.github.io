@@ -15,7 +15,7 @@
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="c" role="img" aria-label="A pixel-art cutaway of a house at dusk: the year 2026 in nine small scenes."></canvas></div>
+<div id="stage"><canvas id="c" role="img" aria-label="A pixel-art cutaway of a house at dusk: the year 2026 in eight small scenes."></canvas></div>
 <script>
 'use strict';
 /* ---------- palette: 32 colours, every pixel is an index into this list ---------- */
@@ -566,11 +566,14 @@ function paintRooms(b, f) {
   b.rect(354, 172, 3, 5, W4); b.poly([[350, 163], [360, 163], [357, 171], [353, 171]], W6); b.rect(350, 162, 11, 1, W7);
   // door
   b.rect(386, 171, 32, 57, W1); b.rect(387, 172, 30, 56, W4); b.rect(389, 174, 26, 53, W2); b.box(392, 178, 9, 18, W2, W1); b.box(403, 178, 9, 18, W2, W1); b.box(392, 201, 9, 20, W2, W1); b.box(403, 201, 9, 20, W2, W1); b.rect(393, 195, 7, 1, W3); b.rect(404, 195, 7, 1, W3); b.rect(393, 220, 7, 1, W3); b.rect(404, 220, 7, 1, W3); b.rect(411, 198, 2, 3, W6);
-  // packed suitcase and its tag
-  f.rect(346, 185, 2, 7, INK); f.rect(362, 185, 2, 7, INK); f.rect(346, 184, 18, 2, K2);
-  f.pill(328, 190, 55, 43, R2, INK); f.rect(330, 191, 51, 1, R3); f.rect(329, 229, 53, 3, R1); f.rect(337, 191, 4, 41, W4); f.rect(369, 191, 4, 41, W4); f.rect(337, 191, 1, 41, W5); f.rect(369, 191, 1, 41, W5); f.rect(333, 233, 5, 2, INK); f.rect(372, 233, 5, 2, INK);
-  f.pill(331, 201, 49, 22, W6, W1); f.rect(332, 202, 47, 1, W7); f.rect(332, 223, 48, 1, R1); f.line(360, 187, 372, 204, K4); f.rect(372, 204, 2, 2, W2); 
-  textC(f, 351, 204, 'Penang,', INK); textC(f, 355, 213, 'July 2027', INK);
+  // four coats on a rail, a bench, four pairs of shoes
+  b.rect(331, 184, 50, 3, W4); b.rect(331, 184, 50, 1, W5); b.rect(331, 187, 50, 1, W0);
+  [[333, 27, C1, N3], [345, 25, G3, G2], [357, 20, PK, R1], [369, 15, W6, W5]].forEach(([x, h, c, d]) => {
+    b.rect(x + 4, 187, 2, 2, W6); b.poly([[x + 3, 189], [x + 7, 189], [x + 10, 192], [x + 10, 189 + h], [x, 189 + h], [x, 192]], c);
+    b.rect(x + 7, 193, 1, h - 5, d); b.rect(x, 193, 1, h - 3, d); b.rect(x + 10, 193, 1, h - 3, d); b.rect(x + 2, 193, 1, h - 7, d); b.rect(x + 3, 189, 5, 1, d);
+  });
+  b.rect(330, 220, 52, 3, W4); b.rect(330, 220, 52, 1, W6); b.rect(330, 222, 52, 1, W1); b.rect(332, 223, 3, 10, W2); b.rect(377, 223, 3, 10, W2);
+  [[337, 5, K3, K4], [350, 4, G3, G4], [361, 4, PK, R3], [371, 2, W5, W6]].forEach(([x, w, c, d]) => [0, w + 1].forEach(o => { b.rect(x + o, 229, 2, 2, c); b.rect(x + o, 231, w, 2, d); b.rect(x + o, 233, w, 1, INK); }));
 }
 paintOutside(BG);
 cabbageTree(BG, 26, 240, 48); 
@@ -578,7 +581,7 @@ paintShell(BG); paintRooms(BG, FG);
 bush(BG, 48, 241, 9, R3); bush(BG, 6, 243, 10, W6); bush(BG, 432, 242, 9, PK); bush(BG, 450, 238, 14); bush(BG, 470, 243, 12, W6);
 for (let x = 446; x < 455; x++) BG.px(x, 230, G3);
 
-/* ================= THE NINE ITEMS =================
+/* ================= THE EIGHT ITEMS =================
    r: hot area, p: where the travelling light pauses (never on lettering), c: glow centre if not p, g: glow radii, t: caption (8 words max) */
 const ITEMS = [
   { r: [162, 84, 100, 66],  p: [234, 104], g: [36, 28], t: 'Yong builds Antlar, his strata software venture' },
@@ -588,13 +591,12 @@ const ITEMS = [
   { r: [162, 156, 82, 80],  p: [203, 188], g: [38, 38], t: 'Finished: Bonaguil, 3D tile game, and portfolio site' },
   { r: [244, 156, 78, 80],  p: [284, 200], g: [38, 38], t: 'Unfinished: keyboard, cards, island and calculator' },
   { r: [326, 70, 94, 80],   p: [386, 106], g: [38, 38], t: 'Their 12th anniversary, 6 December' },
-  { r: [44, 12, 392, 58],   p: [344, 46],  g: [52, 24], t: 'Solar panels on the roof, Christchurch hills behind' },
-  { r: [326, 156, 94, 80],  p: [385, 194], c: [356, 208], g: [36, 34], t: 'Suitcase packed for Penang, July 2027' }
+  { r: [44, 12, 392, 58],   p: [344, 46],  g: [52, 24], t: 'Solar panels on the roof, Christchurch hills behind', outside: true }
 ];
 
 /* ================= THE TRAVELLING LIGHT ================= */
-const LOOP = 20, FIRST = .4, STEP = 2.05;
-const ROUTE = [...ITEMS.map(i => i.p), [402, 228]];            // ends by slipping under the door
+const LOOP = 20, FIRST = .4, STEP = 2.3;
+const ROUTE = [...ITEMS.map(i => i.p), [402, 228]];            // ends by slipping under the hallway door
 const routeAt = s => {                                          // Catmull-Rom through the stops, easing at each
   const i = Math.min(ROUTE.length - 2, Math.floor(s)), k = s - i, u = k * k * (3 - 2 * k) * .75 + k * .25;
   const q = n => ROUTE[Math.max(0, Math.min(ROUTE.length - 1, n))], [a, b, c, d] = [q(i - 1), q(i), q(i + 1), q(i + 2)];
@@ -702,12 +704,13 @@ ITEMS.forEach((it, i) => {
   Object.assign(b.style, { left: x / 4.8 + '%', top: y / 2.7 + '%', width: w / 4.8 + '%', height: h / 2.7 + '%' });
   b.onfocus = () => { if (b.matches(':focus-visible')) pick(i); }; b.onblur = () => { if (active === i) pick(-1); }; stage.append(b);
 });
-/* sky, hills and garden belong to item 9, "roof and garden" */
+/* sky, hills and garden belong to the "roof and garden" item */
+const OUTSIDE = ITEMS.findIndex(i => i.outside);
 const hit = e => {
   if (e.target.dataset?.i) return +e.target.dataset.i;
   if (e.target !== view) return -1;
   const r = view.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 480; const y = (e.clientY - r.top) / r.height * 270;
-  return x < 56 || x > 424 || y < 70 || y > 240 ? 8 : -1;
+  return x < 56 || x > 424 || y < 70 || y > 240 ? OUTSIDE : -1;
 };
 addEventListener('pointerdown', e => pick(hit(e)));
 addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pick(hit(e)); });
