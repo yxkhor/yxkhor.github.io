@@ -7,11 +7,8 @@
 <link rel="icon" href="data:,">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#0d0e20}
-  #stage{position:absolute;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  #stage{position:absolute}
   canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
-  #stage button{position:absolute;margin:0;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
-  #stage button:focus{outline:none}
-  #stage button:focus-visible{outline:2px solid #f6cf7c}
 </style>
 </head>
 <body>
@@ -582,16 +579,16 @@ bush(BG, 48, 241, 9, R3); bush(BG, 6, 243, 10, W6); bush(BG, 432, 242, 9, PK); b
 for (let x = 446; x < 455; x++) BG.px(x, 230, G3);
 
 /* ================= THE EIGHT ITEMS =================
-   r: hot area, p: where the travelling light pauses (never on lettering), c: glow centre if not p, g: glow radii, t: caption (8 words max) */
+   p: where the travelling light pauses (never on lettering), c: glow centre if not p, g: glow radii */
 const ITEMS = [
-  { r: [162, 84, 100, 66],  p: [234, 104], g: [36, 28], t: 'Yong builds Antlar, his strata software venture' },
-  { r: [262, 104, 60, 46],  p: [284, 112], g: [34, 20], t: "Tempo, Yong's desktop agent companion, December" },
-  { r: [60, 70, 98, 80],    p: [122, 118], g: [44, 40], t: 'Older daughter plays piano: Grade 5' },
-  { r: [60, 156, 98, 80],   p: [133, 207], g: [34, 32], t: 'DexCam: younger daughter scans a plush toy' },
-  { r: [162, 156, 82, 80],  p: [203, 188], g: [38, 38], t: 'Finished: Bonaguil, 3D tile game, and portfolio site' },
-  { r: [244, 156, 78, 80],  p: [284, 200], g: [38, 38], t: 'Unfinished: keyboard, cards, island and calculator' },
-  { r: [326, 70, 94, 80],   p: [386, 106], g: [38, 38], t: 'Their 12th anniversary, 6 December' },
-  { r: [44, 12, 392, 58],   p: [344, 46],  g: [52, 24], t: 'Solar panels on the roof, Christchurch hills behind', outside: true }
+  { p: [234, 104], g: [36, 28] }, // Antlar on the monitor
+  { p: [284, 112], g: [34, 20] }, // Maestro and Tempo
+  { p: [122, 118], g: [44, 40] }, // piano
+  { p: [133, 207], g: [34, 32] }, // DexCam
+  { p: [203, 188], g: [38, 38] }, // finished shelf
+  { p: [284, 200], g: [38, 38] }, // unfinished shelf
+  { p: [386, 106], g: [38, 38] }, // anniversary cake
+  { p: [344, 46],  g: [52, 24] }  // roof and garden
 ];
 
 /* ================= THE TRAVELLING LIGHT ================= */
@@ -632,7 +629,7 @@ function screen(t) {                                            // a building th
   fr.ell(x + 5, y + 27, 3, 4, G3); fr.rect(x + 5, y + 30, 1, 2, W1); fr.ell(x + 47, y + 28, 3, 3, G3); fr.rect(x + 47, y + 30, 1, 2, W1);
 }
 
-function render(t, showLight, caption) {
+function render(t, showLight) {
   fr.d.set(BG.d);
   STARS.forEach(([x, y, p, fps]) => anim(star, fps, p, t, x, y));
   anim(smoke, 6, .3, t, 106, -3);
@@ -665,10 +662,6 @@ function render(t, showLight, caption) {
       const [x, y] = routeAt(s); brighten(fr, x, y, 13, 13, .6); anim(mote, 8, 0, t, Math.round(x) - 4, Math.round(y) - 4);
     }
   }
-  if (caption) {
-    const w = textW(caption) + 14, x = Math.round(240 - w / 2);
-    fr.pill(x, 249, w, 17, INK, W5); textC(fr, 240, 254, caption, W7);
-  }
 }
 
 /* ================= DISPLAY ================= */
@@ -678,10 +671,10 @@ const small = document.createElement('canvas'); small.width = 480; small.height 
 const sx = small.getContext('2d'), img = sx.createImageData(480, 270), out = new Uint32Array(img.data.buffer);
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const STILL = 37;                                              // the moment held when motion is reduced
-let active = -1, last = -1, t0 = null;
+let last = -1, t0 = null;
 
 function draw(t) {
-  render(t, !calm.matches, active < 0 ? '' : ITEMS[active].t);
+  render(t, !calm.matches);
   for (let i = 0; i < out.length; i++) out[i] = RGB[fr.d[i]];
   sx.putImageData(img, 0, 0); vx.imageSmoothingEnabled = false; vx.drawImage(small, 0, 0, view.width, view.height);
 }
@@ -697,24 +690,6 @@ function tick(now) {
   const n = Math.floor((now - t0) / 1000 * 30); if (n !== last) { last = n; draw(n / 30); }
   requestAnimationFrame(tick);
 }
-const pick = i => { if (i === active) return; active = i; last = -1; if (calm.matches) draw(STILL); };
-
-ITEMS.forEach((it, i) => {
-  const b = document.createElement('button'), [x, y, w, h] = it.r; b.dataset.i = i; b.setAttribute('aria-label', it.t);
-  Object.assign(b.style, { left: x / 4.8 + '%', top: y / 2.7 + '%', width: w / 4.8 + '%', height: h / 2.7 + '%' });
-  b.onfocus = () => { if (b.matches(':focus-visible')) pick(i); }; b.onblur = () => { if (active === i) pick(-1); }; stage.append(b);
-});
-/* sky, hills and garden belong to the "roof and garden" item */
-const OUTSIDE = ITEMS.findIndex(i => i.outside);
-const hit = e => {
-  if (e.target.dataset?.i) return +e.target.dataset.i;
-  if (e.target !== view) return -1;
-  const r = view.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 480; const y = (e.clientY - r.top) / r.height * 270;
-  return x < 56 || x > 424 || y < 70 || y > 240 ? OUTSIDE : -1;
-};
-addEventListener('pointerdown', e => pick(hit(e)));
-addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pick(hit(e)); });
-document.documentElement.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') pick(-1); });
 addEventListener('resize', fit);
 calm.addEventListener('change', () => { t0 = null; fit(); requestAnimationFrame(tick); });
 fit(); requestAnimationFrame(tick);
