@@ -15,7 +15,7 @@
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="c" role="img" aria-label="A pixel-art cutaway of a house at dusk: the year 2026 in ten small scenes."></canvas></div>
+<div id="stage"><canvas id="c" role="img" aria-label="A pixel-art cutaway of a house at dusk: the year 2026 in nine small scenes."></canvas></div>
 <script>
 'use strict';
 /* ---------- palette: 32 colours, every pixel is an index into this list ---------- */
@@ -302,16 +302,6 @@ const notes = sheet(46, 36, 8, (c, f) => {
     c.map(x, y, i & 1 ? NOTE.b : NOTE.a, { '#': p < .7 ? W7 : W6 });
   }
 });
-const flag = sheet(58, 23, 6, (c, f, a) => {
-  const cloth = new Buf(58, 20);
-  cloth.rect(0, 0, 58, 20, W6); cloth.rect(0, 0, 58, 1, R2); cloth.rect(0, 19, 58, 1, R2); cloth.rect(57, 0, 1, 20, R2);
-  const lift = x => 1 + Math.round(Math.sin(a - x * .13) * Math.min(1, x / 24) * .95);
-  for (let x = 0; x < 58; x++) for (let y = 0; y < 20; y++) {
-    const v = cloth.get(x, y); c.px(x, y + lift(x), v === W6 && Math.sin(a - x * .13) < -.72 ? W5 : v);
-  }
-  // letters ride the ripple whole, at most a pixel, so none is ever sheared
-  [['Pre-seed', 2], ['closed, Nov', 11]].forEach(([s, y]) => [...s].forEach((ch, i) => { const x = 3 + textW(s.slice(0, i) + '.') - 2; text(c, x, y + lift(x + 2), ch, INK); }));
-});
 const flame = sheet(5, 8, 6, (c, f) => {
   const h = [6, 7, 5, 6, 7, 5][f], o = [0, 0, 1, 0, -1, 0][f];
   c.rect(1, 8 - Math.min(h, 4), 3, 4, W5); c.rect(2 + o, 8 - h, 1, h, W6); c.rect(2, 4, 1, 3, W7); c.px(2, 7, PE);
@@ -497,10 +487,12 @@ function paintRooms(b, f) {
   b.rect(191, 126, 14, 2, K3); b.rect(191, 127, 14, 1, K1);
   // monitor
   f.pill(203, 85, 56, 39, INK, K1); f.rect(204, 85, 54, 1, K2); f.rect(227, 124, 8, 3, K1); f.rect(221, 126, 20, 2, K2);
-  // shelf, earth and pole for the flag
+  // shelf with a plant and books
   f.rect(262, 99, 60, 2, W4); f.rect(262, 99, 60, 1, W5); f.rect(262, 101, 60, 1, W1);
-  f.ell(268, 98, 6, 3, W1); f.rect(260, 99, 16, 2, W4); f.rect(261, 99, 15, 1, W5); f.rect(264, 95, 9, 1, G3); f.px(263, 96, G3); f.px(273, 96, G3); f.px(266, 94, G4); f.px(270, 94, G4); f.px(271, 93, G4); f.px(276, 98, W1); f.px(279, 98, W1);
-  f.rect(262, 72, 2, 24, K4); f.rect(263, 72, 1, 24, K2); f.rect(261, 71, 4, 2, W6);
+  [[-7, 1], [-6, -4], [-3, -8], [1, -9], [4, -6], [7, -3], [7, 2]].forEach(([x, y], i) => f.line(272, 91, 272 + x, 91 + y, i & 1 ? G3 : G2, 2));
+  f.poly([[267, 92], [277, 92], [275, 98], [269, 98]], PE); f.rect(267, 92, 11, 1, R3);
+  [[285, 4, 15, C1], [289, 3, 13, W6], [292, 5, 17, R1], [297, 4, 14, G2], [301, 3, 16, N3]].forEach(([x, w, h, c]) => { f.rect(x, 99 - h, w, h, c); f.rect(x, 99 - h, 1, h, UP[c]); f.rect(x + 1, 102 - h, w - 1, 1, K4); });
+  f.rect(306, 96, 13, 3, VI); f.rect(306, 96, 13, 1, PK); f.rect(307, 93, 11, 3, W4); f.rect(307, 93, 11, 1, W5);
   // podium and riser
   f.rect(266, 126, 14, 2, R1); f.rect(302, 122, 18, 6, N3); f.rect(302, 122, 18, 1, N4); f.rect(302, 125, 18, 1, K3);
 
@@ -586,11 +578,10 @@ paintShell(BG); paintRooms(BG, FG);
 bush(BG, 48, 241, 9, R3); bush(BG, 6, 243, 10, W6); bush(BG, 432, 242, 9, PK); bush(BG, 450, 238, 14); bush(BG, 470, 243, 12, W6);
 for (let x = 446; x < 455; x++) BG.px(x, 230, G3);
 
-/* ================= THE TEN ITEMS =================
+/* ================= THE NINE ITEMS =================
    r: hot area, p: where the travelling light pauses (never on lettering), c: glow centre if not p, g: glow radii, t: caption (8 words max) */
 const ITEMS = [
   { r: [162, 84, 100, 66],  p: [234, 104], g: [36, 28], t: 'Yong builds Antlar, his strata software venture' },
-  { r: [262, 70, 60, 34],   p: [272, 97], c: [290, 88],  g: [40, 24], t: 'Pre-seed closed, November' },
   { r: [262, 104, 60, 46],  p: [284, 112], g: [34, 20], t: "Tempo, Yong's desktop agent companion, December" },
   { r: [60, 70, 98, 80],    p: [122, 118], g: [44, 40], t: 'Older daughter plays piano: Grade 5' },
   { r: [60, 156, 98, 80],   p: [133, 207], g: [34, 32], t: 'DexCam: younger daughter scans a plush toy' },
@@ -602,7 +593,7 @@ const ITEMS = [
 ];
 
 /* ================= THE TRAVELLING LIGHT ================= */
-const LOOP = 20, FIRST = .4, STEP = 1.85;
+const LOOP = 20, FIRST = .4, STEP = 2.05;
 const ROUTE = [...ITEMS.map(i => i.p), [402, 228]];            // ends by slipping under the door
 const routeAt = s => {                                          // Catmull-Rom through the stops, easing at each
   const i = Math.min(ROUTE.length - 2, Math.floor(s)), k = s - i, u = k * k * (3 - 2 * k) * .75 + k * .25;
@@ -657,7 +648,6 @@ function render(t, showLight, caption) {
   screen(t);
   live(maestro, 8, .29, t, 263, 100);
   [[284, 114, 0], [293, 114, .21], [302, 108, .46], [311, 108, .08]].forEach(([x, y, p], i) => anim(robots[i], [7, 8, 6, 9][i], p, t, x, y));
-  anim(flag, 7, .61, t, 264, 72);
   anim(flame, 9, .17, t, 378, 99); anim(flame, 8, .5, t, 387, 99);
   anim(castle, 6, .24, t, 167, 158); anim(cursor, 6, .4, t, 214, 212);
   // one spark hopping between the unfinished things
@@ -665,7 +655,7 @@ function render(t, showLight, caption) {
   const land = h % 1 < .25 ? a : b; brighten(fr, land[0], land[1], 13, 11, u > .85 || h % 1 < .25 ? .55 : 0);
   anim(spark, 10, .05, t, Math.round(a[0] + (b[0] - a[0]) * u) - 3, Math.round(a[1] + (b[1] - a[1]) * u - Math.sin(u * Math.PI) * 9) - 3);
   if (showLight) {
-    const c = t % LOOP, s = Math.max(0, (c - FIRST) / STEP), end = FIRST + STEP * 10;
+    const c = t % LOOP, s = Math.max(0, (c - FIRST) / STEP), end = FIRST + STEP * ITEMS.length;
     ITEMS.forEach((it, i) => brighten(fr, ...(it.c || it.p), it.g[0], it.g[1], 1 - Math.abs(c - FIRST - STEP * i) / 1.05));
     if (c > end - .6) brighten(fr, 402, 210, 26, 34, 1 - Math.abs(c - end) / .7);
     if (c < end) {
