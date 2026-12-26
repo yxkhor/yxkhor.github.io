@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2026</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d0e20}
+  #stage{position:absolute;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+  #stage button{position:absolute;margin:0;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  #stage button:focus{outline:none}
+  #stage button:focus-visible{outline:2px solid #f6cf7c}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" role="img" aria-label="A pixel-art cutaway of a house at dusk: the year 2026 in ten small scenes."></canvas></div>
+<script>
+'use strict';
+/* ---------- palette: 32 colours, every pixel is an index into this list ---------- */
+const PAL = [
+  '#0d0e20','#151a3a','#1f2b5c','#2f447f','#4a68a6','#86a3cf',            // 0-5   ink, night blues
+  '#54457e','#a05a82','#e08a70',                                          // 6-8   dusk
+  '#24161f','#40252b','#633632','#8c5038','#b87644','#dda358','#f6cf7c','#fff0b8', // 9-16 wood to lamplight
+  '#7c2234','#c93a40','#f4766a',                                          // 17-19 reds
+  '#17352f','#2c5a45','#55894e','#9bc168',                                // 20-23 greens
+  '#1f7186','#5fd0cc',                                                    // 24-25 screen cyan
+  '#c98862','#f2c39a',                                                    // 26-27 skin
+  '#3e3f58','#72768f','#b4b8c6','#f5f1e4'                                 // 28-31 greys
+];
+const [INK,N1,N2,N3,N4,N5,VI,PK,PE,W0,W1,W2,W3,W4,W5,W6,W7,R1,R2,R3,G1,G2,G3,G4,C1,C2,S1,S2,K1,K2,K3,K4] = PAL.map((_, i) => i);
+const NONE = 255;
+/* one step brighter for each colour; ink stays ink so lettering keeps its contrast */
+const UP = [INK,N2,N3,N4,N5,K4,PK,PE,W6,W1,W2,W3,W4,W5,W6,W7,W7,R2,R3,S2,G2,G3,G4,W7,C2,K4,S2,W7,K2,K3,K4,K4];
+
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + .5) / 16);
+const bay = (x, y) => BAYER[(y & 3) * 4 + (x & 3)];
+const TAU = Math.PI * 2;
+
+/* ---------- indexed pixel buffer ---------- */
+class Buf {
+  constructor(w, h, fill = NONE) { this.w = w; this.h = h; this.d = new Uint8Array(w * h).fill(fill); }
+  px(x, y, c) { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.d[y * this.w + x] = c; }
+  get(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.d[y * this.w + x] : NONE; }
+  rect(x, y, w, h, c) { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) this.px(i, j, c); }
+  box(x, y, w, h, c, o) { this.rect(x, y, w, h, o); this.rect(x + 1, y + 1, w - 2, h - 2, c); }
+  /* box with clipped corners */
+  pill(x, y, w, h, c, o = c) {
+    this.rect(x + 1, y, w - 2, h, o); this.rect(x, y + 1, w, h - 2, o);
+    this.rect(x + 1, y + 1, w - 2, h - 2, c);
+  }
+  line(x0, y0, x1, y1, c, t = 1) {
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1), o = (t - 1) >> 1;
+    for (let i = 0; i <= n; i++) this.rect(Math.round(x0 + (x1 - x0) * i / n) - o, Math.round(y0 + (y1 - y0) * i / n) - o, t, t, c);
+  }
+  ell(cx, cy, rx, ry, c) {
+    for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++)
+      if (((x - cx) / (rx + .3)) ** 2 + ((y - cy) / (ry + .3)) ** 2 <= 1) this.px(x, y, c);
+  }
+  poly(pts, c) {
+    const ys = pts.map(p => p[1]), a = Math.min(...ys), b = Math.max(...ys);
+    for (let y = a; y <= b; y++) {
+      const xs = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length];
+        if (y0 === y1) { if (y === y0) xs.push(x0, x1); }
+        else if (y >= Math.min(y0, y1) && y <= Math.max(y0, y1)) xs.push(x0 + (x1 - x0) * (y - y0) / (y1 - y0));
+      }
+      if (xs.length) { const l = Math.round(Math.min(...xs)), r = Math.round(Math.max(...xs)); this.rect(l, y, r - l + 1, 1, c); }
+    }
+  }
+  map(x, y, rows, key) {
+    rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const c = key[r[i]]; if (c !== undefined) this.px(x + i, y + j, c); } });
+  }
+  blit(s, sx, sy, w, h, dx, dy, flip, lut) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const c = s.d[(sy + j) * s.w + sx + (flip ? w - 1 - i : i)];
+      if (c !== NONE) this.px(dx + i, dy + j, lut ? lut[c] : c);
+    }
+  }
+  put(s, dx = 0, dy = 0) { this.blit(s, 0, 0, s.w, s.h, dx, dy); }
+}
+
+/* a sprite sheet: n cells side by side, each drawn once at load */
+const sheet = (w, h, n, draw) => {
+  const s = new Buf(w * n, h); s.fw = w; s.n = n;
+  for (let f = 0; f < n; f++) { const c = new Buf(w, h); draw(c, f, f / n * TAU); s.blit(c, 0, 0, w, h, f * w, 0); }
+  return s;
+};
+
+/* ---------- lettering: proportional 7px font, one byte per column, low bit on top ---------- */
+const FONT = {};
+('A7E1111117E B7F49494936 C3E41414122 D7F4141413E E7F494941 F7F090901 G3E4149497A H7F0808087F I417F41 J2040413F K7F08142241 ' +
+ 'L7F404040 M7F020C027F N7F0408107F O3E4141413E P7F09090906 R7F09192946 S4649494931 T01017F0101 U3F4040403F V1F2040201F ' +
+ 'W3F4038403F Y0708700807 a20545478 b7F444438 c38444428 d3844447F e38545458 f087E09 g18A4A47C h7F040478 i7D j80807D k7F102844 ' +
+ 'l3F40 m7C0478047C(0478 n7C040478 o38444438 pFC444438 q384444FC r7C0804 s48545424 t043F44 u3C40407C v0C3040300C w3C4030403C ' +
+ 'x6C10106C y1CA0A07C z64544C44 03E5149453E 1427F40 24261514946 32141454B31 41814127F10 52745454539 63C4A494930 70171090503 ' +
+ '83649494936 9064949291E ,8060 .60 :24 -080808 \'03').split(' ').forEach(g => {
+  const m = g.slice(1).split('(')[0]; FONT[g[0]] = m.match(/../g).map(h => parseInt(h, 16));
+});
+const textW = s => [...s].reduce((w, ch) => w + (ch === ' ' ? 3 : FONT[ch].length + 1), -1);
+const text = (b, x, y, s, c) => {
+  for (const ch of s) {
+    if (ch === ' ') { x += 3; continue; }
+    for (const col of FONT[ch]) { for (let j = 0; j < 8; j++) if (col >> j & 1) b.px(x, y + j, c); x++; }
+    x++;
+  }
+};
+const textC = (b, cx, y, s, c) => text(b, Math.round(cx - textW(s) / 2), y, s, c);
+
+/* ================= PEOPLE (32x48 cells) ================= */
+const KEY = { K: W0, H: K1, S: S2, s: S1, O: INK, W: K4, R: R2, r: R1, P: R3, M: R1, G: INK, g: K3 };
+const YONG_HEAD = [
+  '......K...K....K.....',
+  '..K..KK..KKK..KK..K..',
+  '..KK.KKK.KKKK.KKKKK..',
+  '...KKKKKKKKKKKKKKK.KK',
+  'KK.KKKHKKKKHKKKKKKKK.',
+  '.KKKKHKKKKHKKKKKKKKK.',
+  '..KKKKKKKKKKKKKKKKKK.',
+  '.KKKKKKKKKKKKKKKKKKK.',
+  '.KKKKKKSKKSSKKSSKKSK.',
+  '..KKKKSSSSSSSSSSSSSS.',
+  '..KKKSSGGGGSSSGGGGSS.',
+  '..KsSSGWWWWGSGWWWWG..',
+  '..sSGGGWOOWGGGWOOWG..',
+  '..ssSSGWOOWGSGWOOWG..',
+  '...sSSGWWWWGSGWWWWG..',
+  '....SSSGGGGSSSGGGGS..',
+  '....SSSSSSSSSSSMSSS..',
+  '....sSSSSSSMMMMSSS...',
+  '.....sSSSSSSSSSSS....',
+  '......ssSSSSSSSs.....',
+  '.........ssss........'];
+const WIFE_HEAD = [
+  '.......KKKKKKKK......',
+  '.....KKKKKKKKKKKK....',
+  '....KKKHHHKKKKKKKK...',
+  '...KKHHHKKKKKKKKKKK..',
+  '..KKKHKKKKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKSSKKKK.',
+  '..KKKKKKKKKKSSSSSSKK.',
+  '..KKKKKKKKSSSSSSSSSK.',
+  '..KKKKKKSSSKKSSSKKSK.',
+  '..KKKKKSSSSSSSSSSSSS.',
+  '..KKKKsSSSOOSSSSOOSS.',
+  '...KKSsSSSOOSSSSOOS..',
+  '...KKsSSSSOOSSSSOOS..',
+  '....KsSSPPSSSSSSSPP..',
+  '....KSSSSSSSSSSSSSS..',
+  '.....SSSSSSSSMMMSS...',
+  '.....sSSSSSSSSMSS....',
+  '......ssSSSSSSSs.....',
+  '.........ssss........'];
+const ELDER_HEAD = [
+  '.RRR...RRR...........',
+  '.RRRRrRRRRKKKK.......',
+  '.RRRrRrRRRKKKKKKK....',
+  '.RRRRrRRRRKKKKKKKK...',
+  '.RRR.KKRRRHKKKKKKKK..',
+  '...KKKKKHHKKKKKKKKKK.',
+  '..KKKKKHKKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKKKKKKK.',
+  '..KKKKKKKSKKKKSKKKSK.',
+  '..KKKKKKSSSKSSSSKSSK.',
+  '..KKKKKsSSSSSSSSSSSS.',
+  '..KKKKKsSSOOSSSSOOSS.',
+  '..KKKKsSSSOOSSSSOOS..',
+  '..KKKKSSSSOOSSSSOOS..',
+  '..KKKKSSPPSSSSSSSPP..',
+  '..KKKKSSSSSSSMMSSS...',
+  '..KKKKsSSSSSSSSSSS...',
+  '..KKKKKssSSSSSSSs....',
+  '..KKKKK...ssss.......'];
+const YOUNGER_HEAD = [
+  '......KKKKKK.....',
+  '....KKKKKKKKKK...',
+  '...KKHHKKKKKKKK..',
+  '..KKHKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKKK.',
+  '..KKKKKKKKKKKKKK.',
+  '..KKKKSKKSSKKSKK.',
+  '..KKKSSSSSSSSSSK.',
+  '..KKsSSOOSSSOOSS.',
+  '..KKSSSOOSSSOOSS.',
+  '..KKSPPSSSSSSSPP.',
+  '...KSSSSSSMMSSS..',
+  '....sSSSSSSSSS...',
+  '.....ssSSSSSs....'];
+/* swap open eyes for a closed lash line (never on glasses frames) */
+const blink = rows => { let n = 0; return rows.map(r => /OO/.test(r) ? (n++ === 1 ? r.replace(/OO/g, 'ss') : r.replace(/OO/g, r.includes('W') ? 'WW' : 'SS')) : r); };
+const head = (c, x, y, rows, shut) => c.map(x, y, shut ? blink(rows) : rows, KEY);
+
+/* each figure gets two matching sheets, eyes open and eyes shut, so a blink never interrupts the loop */
+const figure = (w, h, n, draw) => [false, true].map(shut => sheet(w, h, n, (c, f, a) => draw(c, f, a, shut)));
+
+/* Yong, seated and typing */
+const yong = figure(32, 48, 8, (c, f, a, shut) => {
+  const l = [0, 1, 2, 1, 0, 0, 1, 0][f], r = [1, 0, 0, 1, 2, 1, 0, 2][f];
+  c.line(28, 26 - r, 23, 28, C1, 3); c.rect(28, 24 - r, 4, 3, S1);                 // far arm
+  c.rect(9, 35, 16, 6, N2); c.rect(9, 40, 14, 1, N1);                              // thigh
+  c.rect(20, 37, 6, 9, N2); c.rect(20, 37, 1, 9, N1);                              // shin
+  c.pill(19, 45, 10, 3, K4, K4); c.rect(20, 47, 9, 1, K2);                         // shoe
+  c.pill(8, 21, 14, 17, C1, C1); c.rect(8, 24, 2, 12, N3); c.rect(13, 21, 6, 2, C2); // jumper
+  c.rect(8, 37, 14, 1, N3);
+  c.line(13, 25, 17, 31, N3, 4); c.line(14, 25, 18, 31, C1, 3);                    // near arm
+  c.line(18, 31, 25, 27 - l, C1, 3); c.rect(25, 25 - l, 4, 3, S2);
+  head(c, 5, 0, YONG_HEAD, shut);
+});
+
+/* his wife, standing at the table; ponytail sways */
+const wife = figure(32, 48, 6, (c, f, a, shut) => {
+  const sw = Math.round(Math.sin(a) * 1.4);
+  c.rect(12, 38, 4, 8, S1); c.rect(17, 38, 4, 8, S2);
+  c.pill(11, 45, 6, 3, R1); c.pill(16, 45, 7, 3, R1);
+  c.poly([[11, 28], [20, 28], [24, 41], [8, 41]], G2); c.rect(8, 40, 17, 1, G1); c.line(13, 30, 11, 39, G1); // skirt
+  c.pill(10, 19, 12, 11, K4, K4); c.rect(10, 21, 2, 8, K3); c.rect(14, 19, 5, 2, S1);   // blouse
+  c.rect(10, 28, 12, 1, W4);
+  c.line(18, 23, 24, 27, K3, 3); c.rect(24, 25, 3, 3, S1);
+  c.line(13, 22, 16, 28, K3, 4); c.line(14, 22, 17, 27, K4, 3); c.line(17, 27, 23, 26, K4, 3); c.rect(24, 24, 4, 3, S2);
+  head(c, 6, 0, WIFE_HEAD, shut);
+  // ponytail in front of the shoulder line, tied with red
+  for (let i = 0; i < 25; i++) {
+    const k = i / 25, w = i < 3 ? 3 : i < 18 ? 5 : i < 22 ? 4 : 2;
+    c.rect(Math.round(4 - 1.6 * Math.sin(k * 3) + sw * k * k), 8 + i, w, 1, W0);
+    if (i > 4 && i < 17) c.px(Math.round(5 - 1.6 * Math.sin(k * 3) + sw * k * k), 8 + i, K1);
+  }
+  c.rect(5, 7, 4, 4, R2); c.rect(5, 10, 4, 1, R1); c.px(5, 7, R3); c.px(6, 7, R3);
+});
+
+/* older daughter, seated at the piano */
+const elder = figure(32, 48, 8, (c, f, a, shut) => {
+  const l = [0, 2, 1, 0, 1, 0, 2, 0][f], r = [2, 0, 0, 1, 2, 0, 0, 1][f], b = f % 4 === 1 ? 1 : 0;
+  c.line(20, 26, 27, 27 - r, PK, 3); c.rect(27, 26 - r, 4, 3, S1);
+  c.rect(19, 39, 3, 6, S2); c.rect(23, 39, 3, 6, S1); c.pill(18, 45, 7, 3, R1); c.pill(23, 44, 6, 3, R1);
+  c.poly([[9, 32], [20, 32], [27, 39], [26, 41], [8, 41]], PK); c.rect(8, 41, 19, 1, VI); c.line(12, 34, 10, 40, VI);
+  c.pill(9, 20, 12, 14, PK, PK); c.rect(9, 23, 2, 9, VI); c.rect(12, 20, 7, 2, K4);
+  c.line(13, 24, 17, 29, VI, 4); c.line(14, 24, 18, 29, PK, 3); c.line(18, 29, 25, 28 - l, PK, 3); c.rect(25, 26 - l, 4, 3, S2);
+  head(c, 4, b, ELDER_HEAD, shut);
+  c.rect(6, 20 + b, 5, 7, W0); c.rect(7, 27 + b, 3, 2, W0);
+});
+
+/* younger daughter: same cell, visibly smaller figure, handheld scanner */
+const younger = figure(32, 48, 6, (c, f, a, shut) => {
+  const b = [0, 0, 1, 1, 0, 0][f];
+  c.rect(9, 41, 3, 5, S1); c.rect(14, 41, 3, 5, S2); c.pill(8, 45, 5, 3, R2); c.pill(13, 45, 6, 3, R2);
+  c.poly([[8, 29], [16, 29], [19, 41], [5, 41]], W6); c.rect(5, 41, 15, 1, W4); c.line(9, 32, 7, 40, W5); c.rect(9, 28, 6, 2, K4);
+  c.line(14, 32, 21, 32 + b, W5, 3); c.rect(21, 31 + b, 3, 3, S1);
+  // scanner: pistol grip, body, cyan lens
+  c.rect(22, 32 + b, 3, 6, K1); c.pill(20, 27 + b, 10, 6, K3, K2); c.rect(21, 28 + b, 6, 1, K4); c.rect(29, 28 + b, 2, 4, INK); c.rect(30, 29 + b, 2, 2, C2);
+  c.line(11, 32, 14, 35, W5, 3); c.line(14, 35, 20, 34 + b, W6, 2); c.rect(20, 33 + b, 4, 3, S2);
+  head(c, 2, 15, YOUNGER_HEAD, shut);
+  // two short pigtails
+  c.pill(0, 24 + b, 4, 7, W0); c.rect(3, 23, 2, 2, R3);
+});
+
+/* ================= MAESTRO AND TEMPO ================= */
+const maestro = figure(30, 28, 8, (c, f, a, shut) => {
+  const tail = Math.round(Math.sin(a) * 1.5);
+  c.line(5, 25, 2, 22 + tail, K3, 2); c.line(2, 22 + tail, 3, 18 + tail, K4, 2);                // tail
+  c.pill(5, 15, 10, 10, INK, INK); c.rect(9, 16, 4, 8, K4); c.rect(9, 15, 5, 2, R2); c.px(11, 16, R1); // tailcoat, shirt, bow tie
+  c.poly([[4, 22], [8, 22], [5, 27], [3, 27]], INK);                                            // coat tails
+  c.rect(7, 25, 3, 2, K1); c.rect(11, 25, 3, 2, K1); c.rect(7, 26, 4, 2, K4); c.rect(11, 26, 4, 2, K4);
+  c.pill(4, 6, 13, 10, K4, K4); c.rect(4, 8, 1, 6, K3);                                         // head
+  c.poly([[4, 3], [4, 7], [8, 7]], K4); c.poly([[16, 3], [12, 7], [16, 7]], K4); c.px(5, 5, R3); c.px(5, 6, R3); c.px(15, 5, R3); c.px(15, 6, R3);
+  c.rect(9, 6, 3, 2, W5);                                                                       // marking
+  if (shut) { c.rect(8, 10, 2, 1, INK); c.rect(13, 10, 2, 1, INK); } else { c.rect(8, 9, 2, 3, INK); c.rect(13, 9, 2, 3, INK); }
+  c.px(11, 12, R3); c.px(12, 12, R3); c.px(3, 12, K2); c.px(2, 11, K2); c.px(17, 12, K2); c.px(18, 11, K2);
+  // baton arm sweeps a four-beat pattern
+  const [hx, hy, bx, by] = [[19, 11, 24, 4], [19, 13, 27, 8], [19, 15, 28, 12], [18, 14, 26, 9], [19, 13, 28, 10], [20, 11, 27, 5], [19, 9, 23, 2], [19, 10, 22, 2]][f];
+  c.line(14, 18, hx - 1, hy + 2, INK, 3); c.line(hx + 1, hy, bx, by, W7); c.rect(hx - 1, hy, 3, 3, K4); c.px(bx, by, K4); c.px(bx, by - 1, W7);
+  c.line(7, 18, 6, 21, K1, 2);
+});
+const robot = (body, dark, lamp) => sheet(9, 14, 4, (c, f) => {
+  const y = [0, 1, 2, 1][f];
+  c.px(4, y, lamp); c.px(4, y + 1, K2);
+  c.pill(0, 2 + y, 9, 6, body, body); c.rect(0, 6 + y, 9, 1, dark); c.rect(1, 3 + y, 7, 3, INK); c.rect(2, 3 + y, 2, 2, C2); c.rect(5, 3 + y, 2, 2, C2);
+  c.rect(2, 8 + y, 5, 3, body); c.rect(2, 10 + y, 5, 1, dark); c.px(4, 9 + y, lamp);
+  c.px(0, (f & 1 ? 8 : 9) + y, K3); c.px(1, 9 + y, K3); c.px(8, (f & 1 ? 9 : 8) + y, K3); c.px(7, 9 + y, K3);
+  c.rect(2, 11 + y, 1, 3 - y, K2); c.rect(6, 11 + y, 1, 3 - y, K2); c.rect(1, 13, 2, 1, K3); c.rect(6, 13, 2, 1, K3);
+});
+const robots = [robot(C1, N3, W6), robot(R2, R1, W6), robot(G3, G2, W6), robot(W5, W3, R3)];
+
+/* ================= SMALL LOOPS ================= */
+/* seamless drift: k objects share one path, each a k-th of the way along */
+const smoke = sheet(84, 24, 8, (c, f) => {
+  for (let i = 6; i >= 0; i--) {
+    const p = (i + f / 8) / 7, x = 5 + 68 * p ** 1.2, y = 20 - 11 * Math.sqrt(p) + Math.sin(p * 9), r = 2 + 4.6 * p;
+    for (let yy = -8; yy <= 8; yy++) for (let xx = -9; xx <= 9; xx++) {
+      const d = Math.hypot(xx / 1.25, yy) / r;
+      if (d < 1 && bay(Math.round(x) + xx, Math.round(y) + yy) < 1.35 - p * 1.25) c.px(Math.round(x) + xx, Math.round(y) + yy, yy < -r * .25 ? (p < .55 ? K3 : K2) : (p < .55 ? K2 : VI));
+    }
+  }
+});
+const NOTE = { a: ['..#', '..##', '..#.#', '..#', '###', '###', '.#.'], b: ['.######', '.######', '.#....#', '.#....#', '##...##', '##...##'] };
+const notes = sheet(46, 36, 8, (c, f) => {
+  for (let i = 0; i < 4; i++) {
+    const p = (i + f / 8) / 4, y = Math.round(28 - 30 * p), x = Math.round([5, 28, 15, 35][i] + Math.sin(p * TAU + i) * 2);
+    c.map(x, y, i & 1 ? NOTE.b : NOTE.a, { '#': p < .7 ? W7 : W6 });
+  }
+});
+const flag = sheet(58, 23, 6, (c, f, a) => {
+  const cloth = new Buf(58, 20);
+  cloth.rect(0, 0, 58, 20, W6); cloth.rect(0, 0, 58, 1, R2); cloth.rect(0, 19, 58, 1, R2); cloth.rect(57, 0, 1, 20, R2);
+  const lift = x => 1 + Math.round(Math.sin(a - x * .13) * Math.min(1, x / 24) * .95);
+  for (let x = 0; x < 58; x++) for (let y = 0; y < 20; y++) {
+    const v = cloth.get(x, y); c.px(x, y + lift(x), v === W6 && Math.sin(a - x * .13) < -.72 ? W5 : v);
+  }
+  // letters ride the ripple whole, at most a pixel, so none is ever sheared
+  [['Pre-seed', 2], ['closed, Nov', 11]].forEach(([s, y]) => [...s].forEach((ch, i) => { const x = 3 + textW(s.slice(0, i) + '.') - 2; text(c, x, y + lift(x + 2), ch, INK); }));
+});
+const flame = sheet(5, 8, 6, (c, f) => {
+  const h = [6, 7, 5, 6, 7, 5][f], o = [0, 0, 1, 0, -1, 0][f];
+  c.rect(1, 8 - Math.min(h, 4), 3, 4, W5); c.rect(2 + o, 8 - h, 1, h, W6); c.rect(2, 4, 1, 3, W7); c.px(2, 7, PE);
+});
+const beam = sheet(24, 28, 6, (c, f) => {
+  for (let x = 0; x < 24; x++) { const h = 1 + x * .5; for (let y = -h; y <= h; y++) if (bay(x + f, 14 + (y | 0)) < .3 - x * .004) c.px(x, 14 + y, C2); }
+  const s = [-10, -5, 0, 5, 10, 0][f]; c.line(0, 14, 23, 14 + s, C2);
+});
+const PLUSH = (c, lit) => {
+  const a = lit ? W7 : S1, b = lit ? W6 : W3, d = lit ? K4 : S2;
+  c.ell(6, 5, 3, 3, b); c.ell(19, 5, 3, 3, b); c.ell(6, 5, 1.4, 1.4, R3); c.ell(19, 5, 1.4, 1.4, R3);
+  c.ell(12.5, 21, 8, 7, b); c.ell(12.5, 21, 7, 6, a); c.ell(12.5, 22, 4, 4, d);
+  c.ell(4, 18, 2.6, 3.4, b); c.ell(21, 18, 2.6, 3.4, b); c.ell(5, 26, 3.4, 2.4, b); c.ell(20, 26, 3.4, 2.4, b); c.ell(5, 26, 1.6, 1, d); c.ell(20, 26, 1.6, 1, d);
+  c.ell(12.5, 10, 8.4, 7, b); c.ell(12.5, 9.6, 7.6, 6.2, a); c.ell(12.5, 12, 3.4, 2.6, d);
+  c.rect(8, 8, 2, 2, INK); c.rect(15, 8, 2, 2, INK); c.rect(12, 11, 2, 1, INK); c.px(12, 13, R1); c.px(13, 13, R1);
+  c.rect(10, 16, 6, 1, R2); c.rect(12, 16, 2, 2, R3);
+};
+const plush = sheet(26, 30, 2, (c, f) => PLUSH(c, f));
+const sparkle = sheet(40, 40, 6, (c, f) => {
+  [[4, 10], [34, 7], [20, 1], [36, 24], [2, 26], [27, 3]].forEach(([x, y], i) => {
+    const k = (f + i * 2) % 6; if (k > 3) return;
+    c.px(x, y, W7); if (k === 1 || k === 2) { c.px(x - 1, y, C2); c.px(x + 1, y, C2); c.px(x, y - 1, C2); c.px(x, y + 1, C2); } if (k === 2) c.px(x, y, K4);
+  });
+});
+const spark = sheet(7, 7, 4, (c, f) => {
+  const r = [1, 2, 3, 2][f]; c.line(3 - r, 3, 3 + r, 3, W6); c.line(3, 3 - r, 3, 3 + r, W6); c.rect(2, 2, 3, 3, W6); c.px(3, 3, K4);
+  if (f & 1) { c.px(1, 1, C2); c.px(5, 5, C2); }
+});
+const mote = sheet(9, 9, 6, (c, f) => {
+  const r = [2, 3, 4, 4, 3, 2][f]; c.line(4 - r, 4, 4 + r, 4, W6); c.line(4, 4 - r, 4, 4 + r, W6); c.ell(4, 4, 2, 2, W7); c.rect(3, 3, 3, 3, K4);
+});
+const star = sheet(3, 3, 8, (c, f) => { c.px(1, 1, f < 6 ? K4 : N5); if (f === 1 || f === 2) { c.px(0, 1, N4); c.px(2, 1, N4); c.px(1, 0, N4); c.px(1, 2, N4); } });
+const doorGlow = sheet(34, 10, 6, (c, f) => {
+  const g = [0, 1, 1, 0, -1, 0][f];
+  c.rect(3, 0, 28, 2, W7);
+  for (let y = 2; y < 9; y++) for (let x = 0; x < 34; x++) {
+    const m = 3 - (y - 2) * .5, e = x < 17 ? x - m : 33 - m - x;
+    if (e >= 0 && bay(x, y) < 1.2 - y * .1 + g * .08) c.px(x, y, y < 4 ? W6 : y < 7 ? W5 : W4);
+  }
+});
+const glint = sheet(82, 24, 8, (c, f) => { for (let y = 0; y < 24; y++) { const x = -14 + f * 15 - y; c.px(x + 8, y, N5); c.px(x + 9, y, N5); c.px(x + 12, y, N5); } });
+const cursor = sheet(8, 8, 4, (c, f) => { const y = f === 1 ? 1 : 0, a = ['#', '##', '###', '####', '##']; c.map(1, y, a, { '#': INK }); c.map(0, y + 1, a, { '#': INK }); c.map(0, y, a, { '#': K4 }); if (f === 2) { c.px(5, 0, W7); c.px(6, 2, W7); } });
+
+/* castle on iso tiles; windows flicker gently out of step */
+const castle = sheet(74, 36, 6, (c, f) => {
+  const cx = 36;
+  for (let g = 0; g < 4; g++) for (let h = 0; h < 4; h++) {
+    const x = cx + (g - h) * 9, y = 7 + (g + h) * 3, up = g === 0 || h === 0 ? 1 : 0, water = g === 3 && h < 3;
+    c.poly([[x - 9, y + 3 - up], [x, y + 6 - up], [x + 9, y + 3 - up], [x + 9, y + 6], [x, y + 9], [x - 9, y + 6]], water ? N3 : W3);
+    c.poly([[x, y + 6 - up], [x + 9, y + 3 - up], [x + 9, y + 6], [x, y + 9]], water ? N2 : W2);
+    c.poly([[x - 9, y + 3 - up], [x, y - up], [x + 9, y + 3 - up], [x, y + 6 - up]], water ? C1 : (g + h) & 1 ? G3 : G4);
+  }
+  c.rect(58, 18, 1, 2, W1); c.poly([[58, 12], [56, 17], [60, 17]], G2); c.rect(12, 18, 1, 2, W1); c.poly([[12, 12], [10, 17], [14, 17]], G2);
+  const tower = (x, y, w, h, roof) => {
+    c.rect(x, y, w, h, K3); c.rect(x + w - 2, y, 2, h, K2); c.rect(x, y, 1, h, K4); c.rect(x - 1, y - 1, w + 2, 2, K3); c.px(x - 1, y - 2, K3); c.px(x + 1, y - 2, K3); c.px(x + w - 2, y - 2, K3); c.px(x + w, y - 2, K2);
+    if (roof) { c.poly([[x + (w >> 1), y - 8], [x - 1, y - 2], [x + w, y - 2]], R2); c.line(x + (w >> 1), y - 7, x + w, y - 2, R1); }
+  };
+  tower(23, 11, 7, 12, 1); tower(43, 11, 7, 12, 1);
+  tower(30, 11, 13, 11); c.rect(32, 6, 9, 4, K3); c.rect(39, 6, 2, 4, K2); c.poly([[36, 0], [31, 5], [41, 5]], R2); c.line(37, 1, 41, 5, R1);
+  c.rect(25, 19, 23, 7, K3); c.rect(25, 19, 23, 1, K4); c.rect(25, 25, 23, 1, K2); for (let i = 25; i < 48; i += 3) c.px(i, 18, K3);
+  tower(20, 18, 6, 9); tower(47, 18, 6, 9);
+  const lit = i => (i * 5 + f) % 6 === 0 ? W5 : W7;
+  [[25, 14], [45, 14], [33, 13], [38, 13], [35, 6], [22, 21], [49, 21]].forEach(([x, y], i) => { c.rect(x, y, 2, 3, lit(i)); });
+  c.rect(34, 20, 5, 6, W2); c.rect(35, 21, 3, 5, lit(9));
+});
+
+/* ================= STATIC PICTURE ================= */
+const BG = new Buf(480, 270, N1), FG = new Buf(480, 270);
+/* rooms: interior rectangle, y1 is the front edge of the floor, floorboards are 8px deep */
+const ROOMS = {
+  music: [60, 70, 158, 150], study: [162, 70, 322, 150], dining: [326, 70, 420, 150],
+  living: [60, 156, 158, 236], shop: [162, 156, 322, 236], hall: [326, 156, 420, 236]
+};
+/* fill with a colour ramp by light level, flat bands with a narrow dither between */
+const shade = (b, x0, y0, x1, y1, ramp, level) => {
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const v = Math.max(0, Math.min(ramp.length - 1, level(x, y))), i = Math.floor(v), f = (v - i - .5) * 2.6 + .5;
+    b.px(x, y, ramp[Math.min(ramp.length - 1, i + (f > bay(x, y) ? 1 : 0))]);
+  }
+};
+const lamp = (lx, ly, r, p) => (x, y) => p * Math.exp(-((((x - lx) / 1.15) ** 2 + (y - ly) ** 2) / (r * r)));
+
+function paintOutside(b) {
+  shade(b, 0, 0, 480, 200, [N1, N1, N2, N3, VI, PK, PE], (x, y) => 0.4 + y / 158 * 5.6);
+  // stars and a thin moon
+  [[14, 52], [70, 12], [178, 6], [282, 8], [388, 9], [466, 62], [300, 22], [34, 84], [452, 90], [212, 14]].forEach(([x, y]) => b.px(x, y, N5));
+  b.ell(449, 24, 8, 8, W7); b.ell(452.5, 22, 7.5, 7.5, N1);
+  for (let y = 12; y < 34; y++) for (let x = 440; x < 462; x++) if (b.get(x, y) === N1 && bay(x, y) < (y / 158 * 5.6 + .4 - 1.3) * 1.3) b.px(x, y, N2);
+  // low hills, two ranges
+  const far = x => 138 - 9 * Math.sin((x + 30) / 62) - 6 * Math.sin(x / 23 + 1) - (x > 240 ? 8 : 0);
+  const near = x => 166 - 8 * Math.sin((x + 130) / 48) - 4 * Math.sin(x / 15);
+  for (let x = 0; x < 480; x++) {
+    const a = Math.round(far(x)), n = Math.round(near(x));
+    for (let y = a; y < 240; y++) b.px(x, y, y === a ? PK : (y - a < 5 && bay(x, y) < .4) ? PK : VI);
+    for (let y = n; y < 240; y++) b.px(x, y, y - n < 2 ? N3 : (y - n < 9 && bay(x, y) < .6) ? N3 : N2);
+    for (let y = 206; y < 240; y++) if (bay(x, y) < (y - 206) / 24) b.px(x, y, G1);
+  }
+  [[8, 186], [15, 190], [22, 185], [47, 192], [430, 190], [441, 185], [458, 191], [470, 187]].forEach(([x, y]) => { b.px(x, y, W6); });
+  // garden
+  b.rect(0, 236, 480, 34, G1);
+  shade(b, 0, 238, 480, 270, [G1, G2, G3], (x, y) => { const e = Math.min(Math.abs(x - 110), Math.abs(x - 242), Math.abs(x - 372)); return 1.55 - (y - 238) / 22 - e / 210; });
+  for (let i = 0; i < 130; i++) { const x = (i * 83) % 480, y = 244 + (i * 37) % 24; b.px(x, y, i % 3 ? G2 : G3); b.px(x + 1, y - 1, i % 3 ? G2 : G3); }
+}
+function cabbageTree(b, x, y, h) {                          // ti kouka
+  b.line(x, y, x + 1, y - h, W1, 3); b.line(x, y, x, y - h, W2);
+  const puff = (cx, cy, r) => { for (let i = 0; i < 30; i++) { const a = i / 30 * TAU, l = r * (i % 2 ? 1 : .8), ex = cx + Math.cos(a) * l, ey = cy + Math.sin(a) * l * .8 + 1; b.line(cx, cy, (cx + ex) / 2, (cy + ey) / 2 - 1, G2); b.line((cx + ex) / 2, (cy + ey) / 2 - 1, ex, ey, Math.sin(a) < .1 ? (i % 3 ? G3 : G2) : i % 2 ? G2 : G1); } b.ell(cx, cy + 1, 3, 2, G1); };
+  b.line(x, y - h * .6, x - 8, y - h * .9, W1, 2); b.line(x, y - h * .62, x + 9, y - h * .84, W1, 2);
+  puff(x - 9, y - h * .95, 9); puff(x + 10, y - h * .88, 9); puff(x + 1, y - h - 5, 11);
+}
+function bush(b, x, y, r, flower) {
+  b.ell(x, y, r, r * .7, G1); b.ell(x - r * .3, y - r * .2, r * .65, r * .45, G2);
+  for (let i = 0; i < r * 2; i++) { const a = i * 2.4, d = r * .8 * Math.sqrt((i + .5) / (r * 2)); b.px(x + Math.cos(a) * d, y + Math.sin(a) * d * .65 - 1, i % 3 ? G3 : (flower ?? G3)); }
+}
+function paintShell(b) {
+  // roof plane facing us
+  const L = y => 46 + (66 - y) * 1.25, Rr = y => 434 - (66 - y) * 1.25;
+  for (let y = 28; y <= 66; y++) for (let x = Math.round(L(y)); x <= Rr(y); x++) {
+    const row = (y - 28) % 5, off = ((y - 28) / 5 | 0) * 4 % 8;
+    b.px(x, y, row === 4 ? N1 : (x + off) % 8 === 0 ? N1 : row === 0 && bay(x, y) < .55 ? N4 : N3);
+  }
+  b.rect(Math.round(L(28)), 27, Math.round(Rr(28) - L(28)) + 1, 2, N5); b.rect(44, 66, 392, 1, N5); b.rect(44, 67, 392, 3, W1); b.rect(44, 69, 392, 1, W0);
+  // chimney
+  b.rect(104, 21, 14, 21, W2); b.rect(104, 21, 3, 21, W3); b.rect(115, 21, 3, 21, W1); for (let y = 25; y < 42; y += 4) { b.rect(104, y, 14, 1, W1); b.px(108 + (y & 4), y + 2, W1); } b.rect(102, 18, 18, 4, W3); b.rect(102, 18, 18, 1, W4); b.rect(108, 16, 6, 2, W1);
+  // solar panels, two rows of four
+  b.rect(302, 35, 84, 26, N1);
+  for (let r = 0; r < 2; r++) for (let i = 0; i < 4; i++) {
+    const x = 303 + i * 21, y = 36 + r * 13; b.box(x, y, 19, 11, N2, K3);
+    b.rect(x + 6, y + 1, 1, 9, N4); b.rect(x + 12, y + 1, 1, 9, N4); b.rect(x + 1, y + 5, 17, 1, N4); b.line(x + 2, y + 3, x + 4, y + 1, N5);
+  }
+  // dormer carrying the year
+  b.poly([[240, 13], [198, 37], [282, 37]], N1); b.poly([[240, 16], [204, 37], [276, 37]], W2); b.rect(204, 37, 73, 29, W2);
+  for (let y = 24; y < 66; y += 4) for (let x = 204; x < 277; x++) if (b.get(x, y) === W2) b.px(x, y, W1);
+  b.line(240, 13, 197, 37, N5, 2); b.line(240, 13, 283, 37, N5, 2); b.rect(204, 38, 1, 28, W1); b.rect(276, 38, 1, 28, W1);
+  b.ell(240, 28, 4, 4, W1); b.ell(240, 28, 3, 3, W6); b.rect(240, 25, 1, 7, W2); b.rect(237, 28, 7, 1, W2);
+  b.box(211, 41, 59, 21, W0, W4); b.rect(211, 41, 59, 1, W6);
+  const D = { 2: ['.######.', '########', '##....##', '......##', '.....###', '...####.', '..###...', '.###....', '###.....', '##......', '########', '########'],
+    0: ['.######.', '########', '##....##', '##....##', '##....##', '##....##', '##....##', '##....##', '##....##', '##....##', '########', '.######.'],
+    6: ['.######.', '########', '##....##', '##......', '##......', '#######.', '########', '##....##', '##....##', '##....##', '########', '.######.'] };
+  [...'2026'].forEach((d, i) => { b.map(217 + i * 13, 47, D[d], { '#': W3 }); b.map(216 + i * 13, 46, D[d], { '#': W7 }); });
+  // walls and slabs, cut open
+  b.rect(56, 70, 368, 170, W1);
+  [[56, 70, 368, 1], [56, 151, 368, 1], [56, 237, 368, 1]].forEach(r => b.rect(...r, W3));
+  b.rect(56, 70, 1, 168, W3); b.rect(423, 70, 1, 168, W0); b.rect(56, 238, 368, 3, K1); for (let x = 60; x < 424; x += 9) b.px(x, 239, K2);
+}
+const room = (b, name, ramp, floor, level, deco) => {
+  const [x0, y0, x1, y1] = ROOMS[name];
+  shade(b, x0, y0, x1, y1 - 8, ramp, (x, y) => level(x, y) + (deco ? deco(x - x0, y - y0) : 0));
+  shade(b, x0, y1 - 8, x1, y1, floor, (x, y) => level(x, y) + ((y1 - y) % 4 === 0 || (x + ((y1 - y) >> 2) * 13) % 26 === 0 ? -.8 : 0));
+  b.rect(x0, y1 - 10, x1 - x0, 2, ramp[Math.min(ramp.length - 1, 2)]); b.rect(x0, y1 - 8, x1 - x0, 1, W0);
+  b.rect(x0, y0, x1 - x0, 2, W0);
+};
+const pendant = (b, x, y0, len, shadeCol, shadeDark) => {
+  b.rect(x, y0, 1, len, INK); const y = y0 + len;
+  b.poly([[x - 2, y], [x + 2, y], [x + 7, y + 5], [x - 7, y + 5]], shadeCol); b.line(x + 3, y + 1, x + 7, y + 5, shadeDark); b.rect(x - 5, y + 6, 11, 1, W7); b.rect(x - 2, y + 7, 5, 1, K4);
+};
+
+function paintRooms(b, f) {
+  /* --- music room --- */
+  const lm = lamp(140, 98, 44, 3.4);
+  room(b, 'music', [W0, W1, VI, PK, PE], [W0, W1, W2, W3, W4], (x, y) => 1.25 + lm(x, y) * .75, (x) => x % 12 < 1 ? -.45 : 0);
+  b.box(63, 73, 50, 26, W7, W4); b.rect(63, 98, 50, 1, W2); b.rect(112, 73, 1, 26, W2); b.box(65, 75, 46, 22, W7, W5);
+  textC(b, 88, 77, 'Grade 5', INK); textC(b, 86, 86, 'Piano', INK); b.ell(106, 91, 2, 2, R2); b.px(105, 94, R2); b.px(107, 94, R2);
+  // upright piano
+  b.rect(107, 110, 49, 38, W1); b.rect(107, 110, 49, 2, W3); b.rect(105, 108, 52, 2, W4); b.rect(109, 113, 45, 11, W2); b.rect(110, 114, 43, 1, W3);
+  b.box(124, 113, 18, 10, K4, W4); b.rect(133, 113, 1, 10, K2); for (let y = 115; y < 122; y += 2) { b.rect(126, y, 6, 1, K2); b.rect(135, y, 5, 1, K2); }
+  b.rect(105, 125, 52, 1, W3); b.rect(105, 126, 52, 5, K4); for (let i = 0; i < 17; i++) { b.px(107 + i * 3, 130, K2); if (i % 7 !== 2 && i % 7 !== 6) b.rect(107 + i * 3, 126, 2, 3, INK); }
+  b.rect(105, 131, 52, 3, W3); b.rect(105, 133, 52, 1, W0); b.rect(109, 136, 45, 10, W2); b.rect(105, 134, 3, 14, W2); b.rect(154, 134, 3, 14, W2); b.rect(126, 145, 3, 2, W5); b.rect(131, 145, 3, 2, W5);
+  // lamp on the piano
+  b.rect(147, 104, 6, 1, W3); b.rect(149, 100, 2, 4, W5); b.poly([[147, 94], [152, 94], [155, 100], [144, 100]], W6); b.rect(145, 100, 10, 1, W7);
+  // stool
+  b.rect(88, 140, 16, 3, R1); b.rect(88, 140, 16, 1, R2); b.rect(90, 143, 2, 5, W1); b.rect(100, 143, 2, 5, W1);
+
+  /* --- study --- */
+  const ls = lamp(184, 86, 40, 2.6), lt = lamp(296, 98, 46, 1.6), lx = lamp(232, 106, 34, 1.3);
+  room(b, 'study', [W0, W1, W2, W3, W4, W5], [W1, W2, W3, W4, W5], (x, y) => 1.35 + ls(x, y) + lt(x, y) + lx(x, y) * .6, (x, y) => (y === 44 ? -1 : 0));
+  pendant(b, 184, 72, 7, G2, G1);
+  // chair
+  b.pill(164, 118, 5, 21, K1, INK); b.rect(166, 120, 1, 16, K2); b.rect(167, 139, 20, 3, K1); b.rect(167, 139, 20, 1, K2); b.rect(176, 142, 2, 4, K2); b.rect(169, 145, 16, 1, K2); b.rect(168, 146, 3, 2, INK); b.rect(183, 146, 3, 2, INK);
+  // desk (in front of his knees)
+  f.rect(192, 128, 128, 3, W4); f.rect(192, 128, 128, 1, W6); f.rect(192, 131, 128, 1, W1);
+  f.rect(284, 132, 34, 15, W2); f.box(286, 133, 30, 6, W3, W1); f.box(286, 140, 30, 6, W3, W1); f.rect(298, 135, 6, 1, W6); f.rect(298, 142, 6, 1, W6);
+  f.rect(208, 132, 3, 16, W2); f.rect(208, 132, 1, 16, W3);
+  b.rect(191, 126, 14, 2, K3); b.rect(191, 127, 14, 1, K1);
+  // monitor
+  f.pill(203, 85, 56, 39, INK, K1); f.rect(204, 85, 54, 1, K2); f.rect(227, 124, 8, 3, K1); f.rect(221, 126, 20, 2, K2);
+  // shelf, earth and pole for the flag
+  f.rect(262, 99, 60, 2, W4); f.rect(262, 99, 60, 1, W5); f.rect(262, 101, 60, 1, W1);
+  f.ell(268, 98, 6, 3, W1); f.rect(260, 99, 16, 2, W4); f.rect(261, 99, 15, 1, W5); f.rect(264, 95, 9, 1, G3); f.px(263, 96, G3); f.px(273, 96, G3); f.px(266, 94, G4); f.px(270, 94, G4); f.px(271, 93, G4); f.px(276, 98, W1); f.px(279, 98, W1);
+  f.rect(262, 72, 2, 24, K4); f.rect(263, 72, 1, 24, K2); f.rect(261, 71, 4, 2, W6);
+  // podium and riser
+  f.rect(266, 126, 14, 2, R1); f.rect(302, 122, 18, 6, N3); f.rect(302, 122, 18, 1, N4); f.rect(302, 125, 18, 1, K3);
+
+  /* --- dining --- */
+  const ld = lamp(388, 104, 40, 2.9);
+  room(b, 'dining', [W0, W1, R1, W3, W4, W5], [W0, W1, W2, W3, W4], (x, y) => 1.5 + ld(x, y), (x, y) => ((x + y) % 14 === 0 && (x - y + 140) % 14 === 0 ? .9 : 0));
+  // the couple, framed
+  b.box(330, 72, 50, 27, W2, W5); b.rect(330, 72, 50, 1, W6); shade(b, 332, 74, 378, 97, [N3, N4, N5], (x, y) => .5 + (y - 74) / 14);
+  const p = new Buf(46, 23); p.pill(7, 19, 14, 8, C1); p.rect(12, 18, 5, 2, S1); p.pill(26, 20, 13, 8, K4); p.rect(30, 19, 5, 2, S1);
+  p.map(2, 0, YONG_HEAD, KEY); const wh = new Buf(26, 23); wh.map(5, 0, WIFE_HEAD, KEY); wh.rect(2, 9, 4, 14, W0); wh.rect(3, 6, 4, 4, R2); wh.rect(3, 6, 2, 1, R3); p.blit(wh, 0, 0, 26, 23, 20, 1, true);
+  b.blit(p, 0, 0, 46, 23, 332, 74); pendant(b, 390, 72, 5, R2, R1);
+  // empty chair, table, cake
+  b.pill(410, 118, 5, 21, W3, W1); b.rect(402, 137, 13, 3, W3); b.rect(403, 140, 2, 8, W2); b.rect(412, 140, 2, 8, W2);
+  f.rect(356, 129, 58, 3, K4); f.rect(356, 129, 58, 1, W7); f.poly([[356, 132], [413, 132], [413, 137], [404, 139], [394, 136], [384, 139], [374, 136], [364, 139], [356, 137]], K3); f.rect(360, 138, 3, 10, W2); f.rect(407, 138, 3, 10, W2);
+  f.rect(372, 127, 26, 2, K3); f.rect(379, 128, 12, 1, K2);
+  f.pill(374, 117, 22, 10, W5, W5); f.rect(374, 122, 22, 2, R3); f.rect(374, 117, 22, 3, K4); for (let x = 375; x < 394; x += 4) f.rect(x, 120, 2, 1 + (x >> 2 & 1), K4); f.rect(375, 126, 20, 1, W3);
+  
+  const ONE = ['.##.', '###.', '.##.', '.##.', '.##.', '.##.', '.##.', '####', '####'], TWO = ['.###.', '##.##', '...##', '..##.', '.##..', '##...', '#####', '#####'];
+  [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([i, j]) => { f.map(379 + i, 108 + j, ONE, { '#': R1 }); f.map(387 + i, 108 + j, [...TWO, '#####'], { '#': R1 }); });
+  f.map(379, 108, ONE, { '#': K4 }); f.map(387, 108, TWO, { '#': K4 }); f.rect(374, 117, 22, 3, K4);
+  f.rect(362, 127, 7, 2, N5); f.rect(401, 127, 7, 2, N5);
+
+  /* --- living room --- */
+  const ll = lamp(74, 184, 40, 2.6), lp = lamp(132, 206, 34, 1.4);
+  room(b, 'living', [W0, G1, G2, G3, G4, W6], [W0, W1, W2, W3, W4], (x, y) => 1.05 + ll(x, y) + lp(x, y) * .7, (x) => x % 9 === 4 ? -.3 : 0);
+  // floor lamp
+  b.rect(68, 178, 1, 52, W1); b.rect(64, 230, 9, 2, W1); b.poly([[65, 168], [71, 168], [75, 178], [61, 178]], W6); b.rect(62, 178, 13, 1, W7); b.rect(65, 168, 7, 1, W5);
+  // window onto the dusk
+  b.box(112, 164, 38, 24, N2, W4); shade(b, 113, 165, 149, 187, [N2, N3, VI, PK, PE], (x, y) => (y - 165) / 5); b.rect(130, 165, 2, 22, W4); b.rect(113, 175, 36, 1, W4); b.rect(110, 188, 42, 2, W5);
+  // sofa
+  b.pill(112, 197, 44, 20, R1, W1); b.rect(114, 198, 40, 1, R2); b.pill(114, 215, 40, 12, R2, W1); b.rect(115, 215, 38, 1, R3); b.rect(115, 221, 38, 5, R1); b.pill(109, 207, 8, 22, R2, W1); b.pill(150, 207, 8, 22, R2, W1); b.rect(111, 208, 4, 1, R3); b.rect(152, 208, 4, 1, R3); b.rect(112, 229, 3, 3, W1); b.rect(152, 229, 3, 3, W1);
+  b.ell(96, 233, 32, 2, N4); b.ell(96, 233, 28, 1, N3);
+
+  /* --- workshop --- */
+  const lw = lamp(200, 184, 36, 2.6), lu = lamp(284, 192, 40, .8);
+  room(b, 'shop', [INK, N1, K1, W2, W3, W4, W5], [W0, W1, W2, W3, W4], (x, y) => (x < 243 ? 1.7 + lw(x, y) : 1.15 + lu(x, y)), (x, y) => (x % 6 === 3 && y % 6 === 3 ? -.9 : 0));
+  // shelving
+  const board = (y) => { f.rect(164, y, 78, 3, W4); f.rect(164, y, 78, 1, W6); f.rect(164, y + 2, 78, 1, W2); f.rect(245, y, 75, 3, W2); f.rect(245, y, 75, 1, W3); f.rect(245, y + 2, 75, 1, W0); };
+  board(193); board(224); f.rect(162, 158, 3, 76, W3); f.rect(242, 158, 3, 76, W3); f.rect(242, 158, 1, 76, W4); f.rect(319, 158, 3, 76, W1);
+  f.rect(165, 227, 77, 6, W1); f.rect(245, 227, 74, 6, W0);
+  // the new portfolio site, lit
+  f.pill(180, 196, 46, 27, W0, K1); f.rect(196, 222, 14, 2, K2); f.rect(183, 199, 40, 21, K4); f.rect(183, 199, 40, 3, N3); f.px(185, 200, R3); f.px(187, 200, W6); f.px(189, 200, G4);
+  f.rect(186, 204, 16, 2, INK); f.rect(186, 207, 12, 1, K2); f.rect(186, 209, 14, 1, K2); f.pill(186, 212, 9, 4, R2); f.rect(205, 204, 15, 12, C1); f.ell(212, 208, 2, 2, W6); f.poly([[205, 215], [210, 210], [214, 213], [217, 209], [219, 215]], G2); f.rect(186, 218, 34, 1, K3);
+  // half-built keyboard: left side capped, right side bare
+  f.box(247, 175, 37, 18, G1, K2); f.rect(247, 175, 37, 1, K3); f.rect(270, 176, 13, 16, G2); f.poly([[276, 175], [284, 175], [284, 182]], NONE);
+  for (let r = 0; r < 4; r++) for (let i = 0; i < 8; i++) {
+    const x = 249 + i * 4 + (i > 4 ? 1 : 0), y = 177 + r * 4;
+    if (x > 274 && y < 181) continue;
+    if (i < 5 - (r === 2 ? 1 : 0)) { f.rect(x, y, 3, 3, r === 1 && i === 0 ? R3 : K3); f.rect(x, y + 2, 3, 1, r === 1 && i === 0 ? R2 : K2); } else { f.px(x + 1, y + 1, W5); f.px(x, y, G1); f.px(x + 2, y + 2, G1); }
+  }
+  // a blank hand of cards
+  for (let i = 0; i < 5; i++) {
+    const a = (i - 2) * .21, cx = 301.5, cy = 203;
+    for (let y = 160; y < 193; y++) for (let x = 284; x < 319; x++) { const dx = x - cx, dy = y - cy, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a); if (Math.abs(u) <= 5.6 && v < -11 && v > -32) f.px(x, y, Math.abs(u) > 4.6 || v < -31 ? K1 : u > 3.4 ? K2 : K4); }
+  }
+  // unpainted island: all one bare clay grey
+  f.ell(264, 221, 17, 3, K1); f.ell(264, 220, 16, 3, K2); f.ell(263, 218, 13, 3, K3); f.ell(262, 217, 9, 2, K4);
+  [[260, 216, 9, 2, 3], [258, 212, 6, 2, 3], [257, 208, 3, 1, 3]].forEach(([x, y, rx, ry, h]) => { for (let j = h; j > 0; j--) { f.ell(x, y + j, rx, ry, K2); f.rect(x - rx, y + j, 3, 1, K3); } f.ell(x, y, rx, ry, K3); f.ell(x - 1, y, rx - 1, ry - .7, K4); });
+  f.line(271, 217, 272, 212, K2, 2); f.line(272, 212, 274, 207, K2, 2);
+  [[-7, 1], [-5, -4], [2, -5], [7, -2], [6, 4], [-4, 5]].forEach(([x, y]) => { f.line(274, 206, 274 + x * .6, 206 + y * .6 - 1, K4, 1); f.line(274 + x * .6, 206 + y * .6 - 1, 274 + x, 206 + y + 1, K3, 1); });
+  f.line(276, 223, 283, 220, W4); f.line(274, 223, 276, 223, K4);
+  // calculator with loose gears
+  f.pill(285, 198, 18, 26, K2, K1); f.rect(287, 200, 14, 6, G2); f.rect(287, 200, 14, 1, G1); for (let r = 0; r < 4; r++) for (let i = 0; i < 3; i++) if (!(r === 2 && i === 2)) f.rect(287 + i * 5, 208 + r * 4, 4, 3, i === 2 ? W4 : K3); f.rect(297, 216, 4, 3, INK);
+  f.map(307, 213, ['...###...', '.#.###.#.', '.#######.', '####.####', '###...###', '####.####', '.#######.', '.#.###.#.', '...###...'], { '#': W5 }); f.map(309, 204, ['..#.#..', '.#####.', '###.###', '.#...#.', '###.###', '.#####.', '..#.#..'], { '#': W4 });
+  
+
+  /* --- hallway --- */
+  const lh = lamp(402, 226, 30, 2.4), lk = lamp(355, 170, 32, 1.6);
+  room(b, 'hall', [INK, N1, VI, PK, PE, W6], [W0, W1, W2, W4, W5], (x, y) => 1.05 + lh(x, y) * .7 + lk(x, y) * .6, (x, y) => (y === 40 ? -.7 : 0));
+  // wall light
+  b.rect(354, 172, 3, 5, W4); b.poly([[350, 163], [360, 163], [357, 171], [353, 171]], W6); b.rect(350, 162, 11, 1, W7);
+  // door
+  b.rect(386, 171, 32, 57, W1); b.rect(387, 172, 30, 56, W4); b.rect(389, 174, 26, 53, W2); b.box(392, 178, 9, 18, W2, W1); b.box(403, 178, 9, 18, W2, W1); b.box(392, 201, 9, 20, W2, W1); b.box(403, 201, 9, 20, W2, W1); b.rect(393, 195, 7, 1, W3); b.rect(404, 195, 7, 1, W3); b.rect(393, 220, 7, 1, W3); b.rect(404, 220, 7, 1, W3); b.rect(411, 198, 2, 3, W6);
+  // packed suitcase and its tag
+  f.rect(346, 185, 2, 7, INK); f.rect(362, 185, 2, 7, INK); f.rect(346, 184, 18, 2, K2);
+  f.pill(328, 190, 55, 43, R2, INK); f.rect(330, 191, 51, 1, R3); f.rect(329, 229, 53, 3, R1); f.rect(337, 191, 4, 41, W4); f.rect(369, 191, 4, 41, W4); f.rect(337, 191, 1, 41, W5); f.rect(369, 191, 1, 41, W5); f.rect(333, 233, 5, 2, INK); f.rect(372, 233, 5, 2, INK);
+  f.pill(331, 201, 49, 22, W6, W1); f.rect(332, 202, 47, 1, W7); f.rect(332, 223, 48, 1, R1); f.line(360, 187, 372, 204, K4); f.rect(372, 204, 2, 2, W2); 
+  textC(f, 351, 204, 'Penang,', INK); textC(f, 355, 213, 'July 2027', INK);
+}
+paintOutside(BG);
+cabbageTree(BG, 26, 240, 48); 
+paintShell(BG); paintRooms(BG, FG);
+bush(BG, 48, 241, 9, R3); bush(BG, 6, 243, 10, W6); bush(BG, 432, 242, 9, PK); bush(BG, 450, 238, 14); bush(BG, 470, 243, 12, W6);
+for (let x = 446; x < 455; x++) BG.px(x, 230, G3);
+
+/* ================= THE TEN ITEMS =================
+   r: hot area, p: where the travelling light pauses (never on lettering), c: glow centre if not p, g: glow radii, t: caption (8 words max) */
+const ITEMS = [
+  { r: [162, 84, 100, 66],  p: [234, 104], g: [36, 28], t: 'Yong builds Antlar, his strata software venture' },
+  { r: [262, 70, 60, 34],   p: [272, 97], c: [290, 88],  g: [40, 24], t: 'Pre-seed closed, November' },
+  { r: [262, 104, 60, 46],  p: [284, 112], g: [34, 20], t: "Tempo, Yong's desktop agent companion, December" },
+  { r: [60, 70, 98, 80],    p: [122, 118], g: [44, 40], t: 'Older daughter plays piano: Grade 5' },
+  { r: [60, 156, 98, 80],   p: [133, 207], g: [34, 32], t: 'DexCam: younger daughter scans a plush toy' },
+  { r: [162, 156, 82, 80],  p: [203, 188], g: [38, 38], t: 'Finished: Bonaguil, 3D tile game, and portfolio site' },
+  { r: [244, 156, 78, 80],  p: [284, 200], g: [38, 38], t: 'Unfinished: keyboard, cards, island and calculator' },
+  { r: [326, 70, 94, 80],   p: [386, 106], g: [38, 38], t: 'Their 12th anniversary, 6 December' },
+  { r: [44, 12, 392, 58],   p: [344, 46],  g: [52, 24], t: 'Solar panels on the roof, Christchurch hills behind' },
+  { r: [326, 156, 94, 80],  p: [385, 194], c: [356, 208], g: [36, 34], t: 'Suitcase packed for Penang, July 2027' }
+];
+
+/* ================= THE TRAVELLING LIGHT ================= */
+const LOOP = 20, FIRST = .4, STEP = 1.85;
+const ROUTE = [...ITEMS.map(i => i.p), [402, 228]];            // ends by slipping under the door
+const routeAt = s => {                                          // Catmull-Rom through the stops, easing at each
+  const i = Math.min(ROUTE.length - 2, Math.floor(s)), k = s - i, u = k * k * (3 - 2 * k) * .75 + k * .25;
+  const q = n => ROUTE[Math.max(0, Math.min(ROUTE.length - 1, n))], [a, b, c, d] = [q(i - 1), q(i), q(i + 1), q(i + 2)];
+  return [0, 1].map(j => .5 * (2 * b[j] + (c[j] - a[j]) * u * .6 + (6 * (c[j] - b[j]) - (c[j] - a[j]) * 1.2 - (d[j] - b[j]) * .6) * u * u + (-4 * (c[j] - b[j]) + (c[j] - a[j]) * .6 + (d[j] - b[j]) * .6) * u * u * u));
+};
+const brighten = (b, cx, cy, rx, ry, power) => {
+  if (power <= 0) return;
+  for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+    if (x < 0 || y < 0 || x > 479 || y > 269) continue;
+    const e = (1 - ((x - cx) / rx) ** 2 - ((y - cy) / ry) ** 2) * 3.6 * power;
+    if (e > bay(x, y)) b.d[y * 480 + x] = UP[b.d[y * 480 + x]];
+  }
+};
+
+/* ================= FRAME: a pure function of time ================= */
+const fr = new Buf(480, 270, 0);
+const anim = (s, fps, phase, t, x, y) => { const f = Math.floor((t + phase) * fps) % s.n; fr.blit(s, f * s.fw, 0, s.fw, s.h, x, y); };
+const live = (p, fps, phase, t, x, y) => anim(p[(t + phase * 7) % (3.4 + phase) < .14 ? 1 : 0], fps, phase, t, x, y);
+const STARS = [[60, 24, .1, 6], [160, 9, .7, 7], [320, 13, .35, 6], [420, 44, .9, 7], [18, 28, .5, 8], [36, 44, .22, 6], [474, 12, .62, 7], [22, 104, .8, 6]];
+const WINDOWS = [5, 10, 2, 7, 12, 0, 9, 3, 14, 6, 11, 1, 8, 4, 13, 15].filter(i => i !== 13);
+const HOPS = [[270, 177], [301, 170], [299, 206], [266, 206]];   // keyboard, cards, calculator, island
+
+function screen(t) {                                            // a building that fills with light, one window every 3 s
+  const x = 205, y = 87, c = t % 42, n = c < 38 ? 3 + Math.floor(c / 3) : Math.max(3, Math.round(15 - (c - 38) * 4));
+  fr.rect(x, y, 52, 35, N2); for (let i = 0; i < 12; i++) fr.px(x + (i * 17) % 52, y + (i * 5) % 16, N4);
+  fr.rect(x, y + 31, 52, 4, G2); fr.rect(x, y + 31, 52, 1, G3);
+  fr.rect(x + 11, y + 5, 30, 27, K2); fr.rect(x + 11, y + 5, 2, 27, K3); fr.rect(x + 39, y + 5, 2, 27, K1); fr.rect(x + 9, y + 3, 34, 2, K3); fr.rect(x + 18, y + 1, 6, 2, K2);
+  WINDOWS.forEach((w, i) => {
+    const wx = x + 14 + (w % 4) * 6, wy = y + 7 + (w >> 2) * 6, on = i < n, fresh = c < 38 && i === n - 1 && c % 3 < .5 && c >= 3;
+    fr.rect(wx, wy, 5, 4, on ? (fresh ? K4 : W6) : N1); if (on && !fresh) fr.rect(wx, wy + 3, 5, 1, W5);
+  });
+  fr.rect(x + 20, y + 26, 5, 6, W2); fr.px(x + 23, y + 29, W6);
+  fr.ell(x + 5, y + 27, 3, 4, G3); fr.rect(x + 5, y + 30, 1, 2, W1); fr.ell(x + 47, y + 28, 3, 3, G3); fr.rect(x + 47, y + 30, 1, 2, W1);
+}
+
+function render(t, showLight, caption) {
+  fr.d.set(BG.d);
+  STARS.forEach(([x, y, p, fps]) => anim(star, fps, p, t, x, y));
+  anim(smoke, 6, .3, t, 106, -3);
+  const g = (t + 1.7) % 5.3; if (g < 8 / 7) anim(glint, 7, 0, g, 303, 36);
+  live(elder, 8, .13, t, 82, 100); anim(notes, 6, .41, t, 110, 73);
+  live(yong, 9, 0, t, 167, 100);
+  live(wife, 6, .77, t, 328, 100);
+  const sc = (t + 2.6) % 4, lit = sc > 1.3;                    // scan for 1.3 s, then the toy glows
+  if (lit) brighten(fr, 133, 207, 25, 21, .8);
+  fr.blit(plush, lit ? 26 : 0, 0, 26, 30, 120, 192);
+  if (lit) anim(sparkle, 7, .2, t, 113, 186);
+  live(younger, 6, .52, t, 67, 186); if (!lit) anim(beam, 8, .1, t, 98, 202);
+  anim(doorGlow, 7, .33, t, 385, 227);
+  fr.put(FG);
+  screen(t);
+  live(maestro, 8, .29, t, 263, 100);
+  [[284, 114, 0], [293, 114, .21], [302, 108, .46], [311, 108, .08]].forEach(([x, y, p], i) => anim(robots[i], [7, 8, 6, 9][i], p, t, x, y));
+  anim(flag, 7, .61, t, 264, 72);
+  anim(flame, 9, .17, t, 378, 99); anim(flame, 8, .5, t, 387, 99);
+  anim(castle, 6, .24, t, 167, 158); anim(cursor, 6, .4, t, 214, 212);
+  // one spark hopping between the unfinished things
+  const h = t * 1.1 + .35, k = Math.floor(h) % 4, u = Math.min(1, (h % 1) * 1.35), [a, b] = [HOPS[k], HOPS[(k + 1) % 4]];
+  const land = h % 1 < .25 ? a : b; brighten(fr, land[0], land[1], 13, 11, u > .85 || h % 1 < .25 ? .55 : 0);
+  anim(spark, 10, .05, t, Math.round(a[0] + (b[0] - a[0]) * u) - 3, Math.round(a[1] + (b[1] - a[1]) * u - Math.sin(u * Math.PI) * 9) - 3);
+  if (showLight) {
+    const c = t % LOOP, s = Math.max(0, (c - FIRST) / STEP), end = FIRST + STEP * 10;
+    ITEMS.forEach((it, i) => brighten(fr, ...(it.c || it.p), it.g[0], it.g[1], 1 - Math.abs(c - FIRST - STEP * i) / 1.05));
+    if (c > end - .6) brighten(fr, 402, 210, 26, 34, 1 - Math.abs(c - end) / .7);
+    if (c < end) {
+      for (let i = 7; i > 0; i--) { const q = s - i * .045; if (q <= 0) continue; const [x, y] = routeAt(q); fr.rect(Math.round(x), Math.round(y), i < 4 ? 2 : 1, i < 4 ? 2 : 1, i < 3 ? W7 : i < 6 ? W6 : W5); }
+      const [x, y] = routeAt(s); brighten(fr, x, y, 13, 13, .6); anim(mote, 8, 0, t, Math.round(x) - 4, Math.round(y) - 4);
+    }
+  }
+  if (caption) {
+    const w = textW(caption) + 14, x = Math.round(240 - w / 2);
+    fr.pill(x, 249, w, 17, INK, W5); textC(fr, 240, 254, caption, W7);
+  }
+}
+
+/* ================= DISPLAY ================= */
+const RGB = new Uint32Array(PAL.map(h => { const v = parseInt(h.slice(1), 16); return 0xff000000 | (v & 255) << 16 | (v & 0xff00) | v >> 16; }));
+const stage = document.getElementById('stage'), view = document.getElementById('c'), vx = view.getContext('2d');
+const small = document.createElement('canvas'); small.width = 480; small.height = 270;
+const sx = small.getContext('2d'), img = sx.createImageData(480, 270), out = new Uint32Array(img.data.buffer);
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const STILL = 37;                                              // the moment held when motion is reduced
+let active = -1, last = -1, t0 = null;
+
+function draw(t) {
+  render(t, !calm.matches, active < 0 ? '' : ITEMS[active].t);
+  for (let i = 0; i < out.length; i++) out[i] = RGB[fr.d[i]];
+  sx.putImageData(img, 0, 0); vx.imageSmoothingEnabled = false; vx.drawImage(small, 0, 0, view.width, view.height);
+}
+function fit() {                                               // whole device pixels only
+  const d = devicePixelRatio || 1, W = Math.round(innerWidth * d), H = Math.round(innerHeight * d), k = Math.max(1, Math.floor(Math.min(W / 480, H / 270)));
+  view.width = 480 * k; view.height = 270 * k;
+  Object.assign(stage.style, { width: 480 * k / d + 'px', height: 270 * k / d + 'px', left: Math.floor((W - 480 * k) / 2) / d + 'px', top: Math.floor((H - 270 * k) / 2) / d + 'px' });
+  last = -1; if (calm.matches) draw(STILL);
+}
+function tick(now) {
+  if (calm.matches) return;
+  if (t0 === null) t0 = now;
+  const n = Math.floor((now - t0) / 1000 * 30); if (n !== last) { last = n; draw(n / 30); }
+  requestAnimationFrame(tick);
+}
+const pick = i => { if (i === active) return; active = i; last = -1; if (calm.matches) draw(STILL); };
+
+ITEMS.forEach((it, i) => {
+  const b = document.createElement('button'), [x, y, w, h] = it.r; b.dataset.i = i; b.setAttribute('aria-label', it.t);
+  Object.assign(b.style, { left: x / 4.8 + '%', top: y / 2.7 + '%', width: w / 4.8 + '%', height: h / 2.7 + '%' });
+  b.onfocus = () => { if (b.matches(':focus-visible')) pick(i); }; b.onblur = () => { if (active === i) pick(-1); }; stage.append(b);
+});
+/* sky, hills and garden belong to item 9, "roof and garden" */
+const hit = e => {
+  if (e.target.dataset?.i) return +e.target.dataset.i;
+  if (e.target !== view) return -1;
+  const r = view.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 480; const y = (e.clientY - r.top) / r.height * 270;
+  return x < 56 || x > 424 || y < 70 || y > 240 ? 8 : -1;
+};
+addEventListener('pointerdown', e => pick(hit(e)));
+addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pick(hit(e)); });
+document.documentElement.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') pick(-1); });
+addEventListener('resize', fit);
+calm.addEventListener('change', () => { t0 = null; fit(); requestAnimationFrame(tick); });
+fit(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>
