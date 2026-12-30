@@ -1,11 +1,11 @@
 // The career as a flight: one frame per year, one beam per skill.
 // This file holds the shape of the scene, shared by both versions, and draws the light version.
 (() => {
-  const NOW = 2027, FIRST = 2009, LAST = 2026;
+  const NOW = 2028, FIRST = 2009, LAST = 2027;
   const STEP = 1.05;                    // distance between two years
   const NEAR = .32;                     // closest thing the camera draws
   const HALF_W = 1.75, HALF_H = 1.02;   // half a frame
-  const START = -.5;                    // where the beams begin, just ahead of today
+  const START = -.5;                    // where the beams begin, just ahead of the newest year
   const SKILLS = [
     { name: 'C# and .NET', color: '#ffffff', since: 2009.33 },
     { name: 'Databases', color: '#a9e4ff', since: 2011.5 },

@@ -7,7 +7,6 @@
 
   const stage = document.querySelector('.stage');
   const [light, text] = stage.querySelectorAll('canvas');
-  const button = document.querySelector('.mode');
   const ctx = light.getContext && light.getContext('2d'), ink = ctx && text.getContext('2d');
   if (!ink) return;
   const { depth, drawLight, drawText } = window.flight;
@@ -16,10 +15,10 @@
   const stops = [...document.querySelectorAll('.stop')];
 
   let w = 0, h = 0, marks = [], queued = false, last = 0;
-  let pos = null;                      // scroll position as the camera sees it, eased
+  let pos = null, seen = null;         // scroll position as the camera sees it, eased
   const look = { x: 0, y: 0, tx: 0, ty: 0 };
   let rich = null, canvas3d = null;    // the Three.js version, once it is ready
-  let mode = 'light', fading = 0, ratio = 1, chosen = false;
+  let mode = 'light', fading = 0, ratio = 1;
 
   const home = () => w > 900 ? -2.9 : -3.1;
   const dpr = () => devicePixelRatio || 1;
@@ -34,7 +33,7 @@
       c.height = Math.round(h * d);
       x.setTransform(d, 0, 0, d, 0, 0);
     });
-    if (rich) rich.size(w, h, ratio = Math.min(ratio, bestRatio()));
+    if (rich) { rich.size(w, h, ratio = Math.min(ratio, bestRatio())); newSize(); }
     marks = [{ y: 0, z: home(), span: null }, ...stops.map(s => {
       const r = s.getBoundingClientRect();
       return {
@@ -72,13 +71,16 @@
     s.ox = look.x; s.oy = look.y;
     s.labels = Math.max(0, 1 - (s.cam - home()) / .7);
     s.speed = before === null || !moving ? 0 : Math.min(3, Math.abs(where(before).cam - s.cam) / dt * 180);
+    seen = s;
     if (Math.min(pos, scrollY) < end) {
       if (mode === 'light' || fading) drawLight(ctx, w, h, s);
       if (rich && (mode === 'rich' || fading)) rich.draw(s);
       drawText(ink, w, h, s);
-      if (mode === 'rich' && gap && gap < 250) pace(gap);
+      if (gap && gap < 250) pace(gap);
     }
-    if (moving || looking || fading) ask(); else last = 0;
+    if (moving || looking || fading) return ask();
+    last = 0;
+    rest();
   }
   function ask() {
     if (queued) return;
@@ -87,27 +89,29 @@
   }
 
   // ---- Which version ----
-  // Light is what everyone starts with. Rich replaces it only where the device can carry it.
+  // Everyone starts on light. Rich fades in where the device can carry it, and the choice stays open:
+  // rich steps down when it runs slowly, and comes back once the device has shown that it runs smoothly again.
+
+  const FAST = 10, ENOUGH = 13;        // ms a trial frame may take: to come back, and to start
+  const SLOW = 24;                     // ms between frames that counts as slow
+  let falls = 0, wait = 20000, retryAt = 0;   // each fall to light doubles the wait; the third ends it
+  let gaps = [], smooth = false, resting = 0, starting = false, area = 0;
 
   const bestRatio = () => Math.min(dpr(), 2, Math.max(1, Math.sqrt(3.4e6 / (w * h || 1))));
-
-  function context(strict) {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: strict });
-    return gl && { c, gl };
-  }
 
   // Before anything is downloaded: a slow or metered line, little memory,
   // a browser from before 2023, or no graphics chip all mean light.
   function fit() {
     const net = navigator.connection || {};
-    if (net.saveData || /2g|3g/.test(net.effectiveType || '')) return null;
+    if (!window.THREE && (net.saveData || /2g|3g/.test(net.effectiveType || ''))) return null;   // may change, so ask again later
+    falls += 3;                        // the rest can't change during a visit, so a no here is final
     if (navigator.deviceMemory && navigator.deviceMemory < 4) return null;
     if (!('popover' in HTMLElement.prototype)) return null;
-    const probe = context(true);
-    if (!probe) return null;
-    if (!mouse.matches && probe.gl.getParameter(probe.gl.MAX_TEXTURE_SIZE) < 8192) return null;
-    return probe;
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
+    if (!gl || (!mouse.matches && gl.getParameter(gl.MAX_TEXTURE_SIZE) < 8192)) return null;
+    falls -= 3;
+    return { c, gl };
   }
 
   const load = src => new Promise((ok, no) => {
@@ -119,82 +123,110 @@
     document.body.append(tag);
   });
 
-  let starting = false;
-  async function goRich(forced) {
-    if (mode === 'rich' || starting) return;
-    if (rich) return show('rich');
-    const made = forced ? context(false) : fit();
-    if (!made) return label(forced ? '3D isn’t available in this browser' : null);
+  function stepDown() {
+    smooth = false;
+    retryAt = performance.now() + wait;
+  }
+
+  async function build() {
+    if (rich || starting || still.matches || falls > 2) return;
     starting = true;
-    if (forced) label('Loading 3D');
     try {
+      const made = fit();
+      if (!made) return;
       await load('lib/three-0.187.0.js');
       await load('scene3d.js');
-      canvas3d = made.c;
-      canvas3d.className = 'rich';
-      canvas3d.addEventListener('webglcontextlost', e => { e.preventDefault(); drop(); });
-      const scene = window.flight3d(canvas3d, made.gl);
-      ratio = bestRatio();
-      scene.size(w, h, ratio);
-      // Try it out of sight first. Too slow at full sharpness, then at plain sharpness: stay light.
-      const trial = { ...where(marks[Math.min(2, marks.length - 1)].y), labels: 0 };
-      if (!forced && scene.time(trial) > 13) {
-        scene.size(w, h, ratio = 1);
-        if (scene.time(trial) > 13) { scene.dispose(); canvas3d = null; return label(); }
-      }
+      made.c.className = 'rich';
+      const scene = window.flight3d(made.c, made.gl);
+      made.c.addEventListener('webglcontextlost', e => { e.preventDefault(); if (canvas3d === made.c) { falls++; stepDown(); wait *= 2; drop(); } });
       rich = scene;
+      canvas3d = made.c;
       stage.insertBefore(canvas3d, text);
-      show('rich');
+      // Try it out of sight first, at full sharpness and then at plain sharpness. Too slow: stay light for now.
+      const trial = { ...where(marks[Math.min(2, marks.length - 1)].y), labels: 0 };
+      if (tryAt(bestRatio(), ENOUGH, trial) || tryAt(1, ENOUGH, trial)) { if (!still.matches) show('rich'); }
+      else fall();
     } catch (e) {
-      canvas3d = null;
-      label(forced ? '3D couldn’t load' : null);
+      falls = 3;                       // a file is missing: light for this visit
+      if (rich) drop();
     } finally {
       starting = false;
     }
+  }
+
+  function tryAt(r, limit, state) {
+    rich.size(w, h, ratio = r);
+    return rich.time(state) <= limit;
   }
 
   // Both versions share one camera, so one can fade into the other mid-flight
   function show(next) {
     mode = next;
     gaps = [];
+    smooth = false;
     clearTimeout(fading);
     if (canvas3d) {
       canvas3d.getBoundingClientRect();
       canvas3d.style.opacity = next === 'rich' ? 1 : 0;
     }
     fading = setTimeout(() => { fading = 0; ask(); }, 750);
-    label();
     ask();
   }
 
-  // The graphics chip was taken away: the light version is already underneath
-  function drop() {
-    if (canvas3d) canvas3d.remove();
-    rich = canvas3d = null;
-    show('light');
+  function fall() {
+    falls++;
+    stepDown();
+    wait *= 2;
+    if (mode === 'rich') show('light');
+    if (falls > 2) setTimeout(() => { if (rich && mode === 'light') drop(); }, 800);
   }
 
-  // While it runs: if half of the last 40 frames took over 24 ms, lower the sharpness, and if that isn't enough go light
-  let gaps = [];
+  // The graphics chip was taken away, or 3D is over for this visit: light carries on at once
+  function drop() {
+    const lost = mode === 'rich';
+    const old = canvas3d, scene = rich;
+    if (seen) drawLight(ctx, w, h, seen);
+    rich = canvas3d = null;
+    if (old) old.remove();
+    if (scene) scene.dispose();
+    if (lost) show('light');
+  }
+
+  // Watch the pace of every 40 moving frames, in either version
   function pace(gap) {
     if (fading) return;
     gaps.push(gap);
     if (gaps.length < 40) return;
-    const slow = gaps.sort((a, b) => a - b)[20] > 24;
+    smooth = gaps.sort((a, b) => a - b)[20] <= SLOW;
     gaps = [];
-    if (!slow) return;
-    if (ratio > 1) rich.size(w, h, ratio = Math.max(1, ratio * .7));
-    else if (!chosen) show('light');
+    if (smooth || mode === 'light') return;
+    if (ratio > 1) { rich.size(w, h, ratio = Math.max(1, ratio * .7)); stepDown(); }
+    else fall();
   }
 
-  function label(note) {
-    button.hidden = still.matches;
-    button.textContent = note || (mode === 'rich' ? 'Turn 3D off' : 'Turn 3D on');
+  // A way back up is only tried while the page is still, after a wait, and once recent scrolling ran smoothly.
+  // The trial must beat a tighter limit than the one for starting, so the two versions can't trade places in a loop.
+  function rest() {
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      if (queued || fading || still.matches || document.hidden || falls > 2 || !smooth || performance.now() < retryAt || !seen) return;
+      if (!rich) return build();
+      if (mode === 'light') {
+        if (tryAt(1, FAST, seen)) show('rich'); else fall();
+      } else if (ratio < bestRatio()) {
+        const was = ratio;
+        if (!tryAt(Math.min(bestRatio(), was / .7), FAST, seen)) { rich.size(w, h, ratio = was); stepDown(); }
+        ask();
+      }
+    }, 500);
   }
-  button.addEventListener('click', () => {
-    chosen = true;
-    if (mode === 'rich') show('light'); else goRich(true);
-  });
+
+  // A clearly different window or screen is a new question, so the answer may come sooner
+  function newSize() {
+    const now = w * h * dpr() ** 2;
+    if (area && Math.abs(now / area - 1) > .25) { wait = 20000; retryAt = Math.min(retryAt, performance.now() + 2000); gaps = []; }
+    area = now;
+  }
 
   // ---- Start ----
   addEventListener('scroll', () => { if (!still.matches) ask(); }, { passive: true });
@@ -204,16 +236,24 @@
     look.ty = (e.clientY / innerHeight - .5) * .12;
     ask();
   }, { passive: true });
-  const calm = () => {
-    if (still.matches) { look.tx = look.ty = look.x = look.y = 0; if (mode === 'rich') show('light'); }
-    label();
+
+  const later = () => (window.requestIdleCallback || (f => setTimeout(f, 300)))(build);
+  still.onchange = () => {
+    look.tx = look.ty = look.x = look.y = 0;
+    if (still.matches) { if (mode === 'rich') show('light'); }
+    else if (rich) { if (falls < 3 && performance.now() >= retryAt) show('rich'); }
+    else later();
     measure();
   };
-  still.addEventListener('change', calm);
+  if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', () => { if (!rich && document.readyState === 'complete') later(); });
+  // Moving the window to a sharper or plainer screen changes no sizes, so ask for that separately
+  let screenIs;
+  (function watchScreen() {
+    screenIs = matchMedia(`(resolution: ${dpr()}dppx)`);
+    screenIs.onchange = () => { screenIs.onchange = null; watchScreen(); measure(); };
+  })();
   new ResizeObserver(measure).observe(document.querySelector('.flight'));
   document.fonts?.load('500 16px "Mona Sans"').then(ask);
-  calm();
-
-  const later = () => (window.requestIdleCallback || (f => setTimeout(f, 300)))(() => { if (!still.matches && !chosen) goRich(false); });
+  measure();
   if (document.readyState === 'complete') later(); else addEventListener('load', later);
 })();
